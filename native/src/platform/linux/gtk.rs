@@ -11,6 +11,7 @@ use gtk::cairo::Operator;
 use gtk::gdk::ffi::{GDK_KEY_PRESS, GDK_KEY_RELEASE};
 use gtk::glib;
 use gtk::prelude::*;
+use gtk::Settings;
 use smithay::reexports::calloop::channel::Sender;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -161,6 +162,9 @@ fn run(socket: PathBuf, data_dir: PathBuf, compositor: Sender<Command>, ready: m
         return;
     }
     unsafe { gtk::set_initialized() };
+    if let Some(settings) = Settings::default() {
+        settings.set_gtk_font_name(Some("Arial 10"));
+    }
 
     STATE.with(|state| {
         *state.borrow_mut() = Some(State {
