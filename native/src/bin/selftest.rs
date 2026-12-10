@@ -1,7 +1,9 @@
 //! Drives the engine the way the game does and checks what comes back: `selftest [out dir]`.
 
-use liquidbounce_wry::api::{self, BrowserId, BrowserOptions, Event, EventKind, Frame, Key, MouseButton, Pointer,
-    StartOptions, MOD_CTRL, MOD_GUI};
+use liquidbounce_wry::engine::{BrowserId, BrowserOptions, StartOptions};
+use liquidbounce_wry::event::{Event, EventKind, take_events};
+use liquidbounce_wry::frame::Frame;
+use liquidbounce_wry::input::{Key, MouseButton, Pointer, MOD_CTRL, MOD_GUI};
 use liquidbounce_wry::Engine;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -63,7 +65,7 @@ struct Test {
 impl Test {
     fn pump(&mut self) {
         self.engine.update();
-        for event in api::take_events() {
+        for event in take_events() {
             match event.kind {
                 EventKind::Log => println!("  log[{}] {}", event.code, event.text),
                 _ => println!("  event {:?} browser={} code={} value={} text={:?} detail={:?}", event.kind, event.browser,

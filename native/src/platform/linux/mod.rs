@@ -3,7 +3,10 @@
 mod compositor;
 mod gtk;
 
-use crate::api::{self, BrowserId, BrowserOptions, Frame, Key, Pointer, StartOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, StartOptions};
+use crate::event::info;
+use crate::frame::Frame;
+use crate::input::{Key, Pointer};
 use compositor::{Command, Compositor};
 use smithay::backend::allocator::{dmabuf::Dmabuf, Buffer as _};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
@@ -49,7 +52,7 @@ pub struct Engine {
     next_id: BrowserId,
 }
 
-fn socket_path() -> api::Result<PathBuf> {
+fn socket_path() -> engine::Result<PathBuf> {
     let name = format!("liquidbounce-wry-{}", std::process::id());
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|dir| dir.is_dir()) {
         return Ok(runtime.join(name));
@@ -63,7 +66,7 @@ fn socket_path() -> api::Result<PathBuf> {
 }
 
 impl Engine {
-    pub fn start(options: StartOptions) -> api::Result<Self> {
+    pub fn start(options: StartOptions) -> engine::Result<Self> {
         let socket = socket_path()?;
         if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
             // WebKit's web processes start GTK themselves and need a display, only missing outside a desktop session
@@ -79,7 +82,7 @@ impl Engine {
                 return Err(error);
             }
         };
-        api::info(format!("WebKitGTK {}.{}.{} on {}", webkit_version().0, webkit_version().1, webkit_version().2,
+        info(format!("WebKitGTK {}.{}.{} on {}", webkit_version().0, webkit_version().1, webkit_version().2,
             socket.display()));
         Ok(Self { compositor, gtk, slots, next_id: 0 })
     }
@@ -92,7 +95,7 @@ impl Engine {
 
     pub fn update(&mut self) {}
 
-    pub fn create_browser(&mut self, options: BrowserOptions) -> api::Result<BrowserId> {
+    pub fn create_browser(&mut self, options: BrowserOptions) -> engine::Result<BrowserId> {
         self.next_id += 1;
         let id = self.next_id;
         self.slots.lock().unwrap().insert(id, BrowserSlot::default());

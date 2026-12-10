@@ -1,6 +1,7 @@
 //! A navigation delegate in front of Wry's, for the HTTP status and the failures Wry doesn't report.
 
-use crate::api::{self, BrowserId, EventKind};
+use crate::engine::BrowserId;
+use crate::event::{EventKind, push_event};
 use block2::Block;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
@@ -52,7 +53,7 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn did_start(&self, webview: &WKWebView, _navigation: Option<&WKNavigation>) {
             self.ivars().status.set(0);
-            api::push_event(self.ivars().browser, EventKind::Loading, 0, url(webview), "");
+            push_event(self.ivars().browser, EventKind::Loading, 0, url(webview), "");
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
@@ -63,7 +64,7 @@ define_class!(
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, webview: &WKWebView, navigation: Option<&WKNavigation>) {
-            api::push_event(self.ivars().browser, EventKind::Loaded, self.ivars().status.get(), url(webview), "");
+            push_event(self.ivars().browser, EventKind::Loaded, self.ivars().status.get(), url(webview), "");
             let inner = &*self.ivars().inner;
             unsafe { msg_send![inner, webView: webview, didFinishNavigation: navigation] }
         }
@@ -92,7 +93,7 @@ define_class!(
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn process_terminated(&self, webview: &WKWebView) {
-            api::push_event(self.ivars().browser, EventKind::Failed, -2, url(webview), "The page's process ended");
+            push_event(self.ivars().browser, EventKind::Failed, -2, url(webview), "The page's process ended");
             let inner = &*self.ivars().inner;
             unsafe { msg_send![inner, webViewWebContentProcessDidTerminate: webview] }
         }
@@ -118,7 +119,7 @@ impl NavigationDelegate {
             .and_then(|value| value.downcast::<NSString>().ok())
             .map(|value| value.to_string())
             .unwrap_or_else(|| url(webview));
-        api::push_event(self.ivars().browser, EventKind::Failed, code as i32, failing,
+        push_event(self.ivars().browser, EventKind::Failed, code as i32, failing,
             error.localizedDescription().to_string());
     }
 }

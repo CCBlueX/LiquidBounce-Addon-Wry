@@ -1,8 +1,11 @@
 //! The GTK thread. Each browser is an undecorated window on the private compositor with a Wry webview in it.
 
 use super::TITLE_PREFIX;
-use crate::api::{self, BrowserId, BrowserOptions, EventKind, Key, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
-use crate::{keys, script};
+use crate::engine::{self, BrowserId, BrowserOptions};
+use crate::event::{EventKind, push_event, warn};
+use crate::input::{Key, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
+use crate::input::keys;
+use crate::page;
 use gtk::cairo::Operator;
 use gtk::gdk::ffi::{GDK_KEY_PRESS, GDK_KEY_RELEASE};
 use gtk::glib;
@@ -36,7 +39,7 @@ pub struct Gtk {
 }
 
 impl Gtk {
-    pub fn start(socket: &Path, data_dir: PathBuf) -> api::Result<Self> {
+    pub fn start(socket: &Path, data_dir: PathBuf) -> engine::Result<Self> {
         let socket = socket.to_path_buf();
         let (ready_tx, ready_rx) = mpsc::channel();
         let (stopped_tx, stopped) = mpsc::channel();
@@ -62,7 +65,7 @@ impl Gtk {
     pub fn create(&self, id: BrowserId, options: BrowserOptions) {
         Self::run(move |state| {
             if let Err(error) = state.create(id, &options) {
-                api::push_event(id, EventKind::Failed, -1, options.url, error);
+                push_event(id, EventKind::Failed, -1, options.url, error);
             }
         });
     }
@@ -144,12 +147,12 @@ impl Gtk {
             gtk::main_quit();
         });
         if self.stopped.recv_timeout(Duration::from_secs(5)).is_err() {
-            api::warn("GTK did not stop in time");
+            warn("GTK did not stop in time");
         }
     }
 }
 
-fn run(socket: PathBuf, data_dir: PathBuf, ready: mpsc::Sender<api::Result<()>>, stopped: mpsc::Sender<()>) {
+fn run(socket: PathBuf, data_dir: PathBuf, ready: mpsc::Sender<engine::Result<()>>, stopped: mpsc::Sender<()>) {
     // GTK only talks to the private compositor, whatever display the game uses
     gtk::gdk::set_allowed_backends("wayland");
     let args = ["liquidbounce", "--display", &socket.to_string_lossy()].map(|arg| CString::new(arg).unwrap());
@@ -180,7 +183,7 @@ fn run(socket: PathBuf, data_dir: PathBuf, ready: mpsc::Sender<api::Result<()>>,
 }
 
 impl State {
-    fn create(&mut self, id: BrowserId, options: &BrowserOptions) -> api::Result<()> {
+    fn create(&mut self, id: BrowserId, options: &BrowserOptions) -> engine::Result<()> {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_title(&format!("{TITLE_PREFIX}{id}"));
         window.set_decorated(false);
@@ -208,8 +211,8 @@ impl State {
             .with_url(&options.url)
             .with_transparent(true)
             .with_hotkeys_zoom(false)
-            .with_initialization_script(script::INIT_SCRIPT)
-            .with_ipc_handler(move |request| script::dispatch(id, request.body()))
+            .with_initialization_script(page::INIT_SCRIPT)
+            .with_ipc_handler(move |request| page::dispatch(id, request.body()))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .build_gtk(&container)
             .map_err(|e| e.to_string())?;
@@ -229,11 +232,11 @@ fn connect(id: BrowserId, view: &webkit2gtk::WebView) {
     view.connect_load_changed(move |view, event| match event {
         LoadEvent::Started => {
             load_failed.set(false);
-            api::push_event(id, EventKind::Loading, 0, uri(view), "");
+            push_event(id, EventKind::Loading, 0, uri(view), "");
         }
         LoadEvent::Finished if !load_failed.get() => {
             let status = view.main_resource().and_then(|r| r.response()).map(|r| r.status_code()).unwrap_or(0);
-            api::push_event(id, EventKind::Loaded, status as i32, uri(view), "");
+            push_event(id, EventKind::Loaded, status as i32, uri(view), "");
         }
         _ => {}
     });
@@ -243,15 +246,15 @@ fn connect(id: BrowserId, view: &webkit2gtk::WebView) {
         }
         failed.set(true);
         let code = unsafe { (*glib::translate::ToGlibPtr::<*const glib::ffi::GError>::to_glib_none(error).0).code };
-        api::push_event(id, EventKind::Failed, code, failing_uri, error.message());
+        push_event(id, EventKind::Failed, code, failing_uri, error.message());
         // No error page of its own, which would count as loaded
         true
     });
-    view.connect_uri_notify(move |view| api::push_event(id, EventKind::Url, 0, uri(view), ""));
+    view.connect_uri_notify(move |view| push_event(id, EventKind::Url, 0, uri(view), ""));
     // Menus can't be shown on the compositor
     view.connect_context_menu(|_, _, _, _| true);
     view.connect_web_process_terminated(move |_, reason| {
-        api::push_event(id, EventKind::Failed, -2, "", format!("The page's process ended: {reason:?}"));
+        push_event(id, EventKind::Failed, -2, "", format!("The page's process ended: {reason:?}"));
     });
 }
 

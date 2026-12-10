@@ -3,7 +3,10 @@
 
 mod browser;
 
-use crate::api::{self, BrowserId, BrowserOptions, Frame, Key, Pointer, StartOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, StartOptions};
+use crate::event::{EventKind, info, push_event, warn};
+use crate::frame::Frame;
+use crate::input::{Key, Pointer};
 use browser::Browser;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -71,13 +74,13 @@ fn hresult(error: windows::core::Error) -> String {
 }
 
 impl Engine {
-    pub fn start(options: StartOptions) -> api::Result<Self> {
+    pub fn start(options: StartOptions) -> engine::Result<Self> {
         let mut version = PWSTR::null();
         if unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.is_err() || version.is_null() {
             return Err("The WebView2 runtime is not installed, it can be downloaded from \
                 https://go.microsoft.com/fwlink/p/?LinkId=2124703".into());
         }
-        api::info(format!("WebView2 runtime {}", take_pwstr(version)));
+        info(format!("WebView2 runtime {}", take_pwstr(version)));
 
         let slots = Slots::default();
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -104,7 +107,7 @@ impl Engine {
             Ok(())
         });
         if !self.queue.TryEnqueue(&handler).unwrap_or(false) {
-            api::warn("The WebView2 thread is gone");
+            warn("The WebView2 thread is gone");
         }
     }
 
@@ -127,7 +130,7 @@ impl Engine {
             done_tx.send(()).ok();
         });
         if done_rx.recv_timeout(Duration::from_secs(5)).is_err() {
-            api::warn("WebView2 did not stop in time");
+            warn("WebView2 did not stop in time");
             return;
         }
         if let Some(thread) = self.thread.take() {
@@ -138,7 +141,7 @@ impl Engine {
 
     pub fn update(&mut self) {}
 
-    pub fn create_browser(&mut self, options: BrowserOptions) -> api::Result<BrowserId> {
+    pub fn create_browser(&mut self, options: BrowserOptions) -> engine::Result<BrowserId> {
         self.next_id += 1;
         let id = self.next_id;
         self.slots.lock().unwrap().insert(id, Slot::default());
@@ -147,7 +150,7 @@ impl Engine {
                 Ok(browser) => {
                     state.browsers.insert(id, browser);
                 }
-                Err(error) => api::push_event(id, api::EventKind::Failed, -1, options.url, error),
+                Err(error) => push_event(id, EventKind::Failed, -1, options.url, error),
             }
         });
         Ok(id)
@@ -236,7 +239,7 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> windows::core::Result<(ID3D11Device
     Ok((device.unwrap(), context.unwrap()))
 }
 
-fn environment(data_dir: &std::path::Path) -> api::Result<ICoreWebView2Environment> {
+fn environment(data_dir: &std::path::Path) -> engine::Result<ICoreWebView2Environment> {
     let options = CoreWebView2EnvironmentOptions::default();
     // Chromium stops drawing pages it thinks are covered, and the page's window is never on screen
     unsafe { options.set_additional_browser_arguments("--disable-features=CalculateNativeWinOcclusion".into()) };
@@ -262,9 +265,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
 
 const WINDOW_CLASS: PCWSTR = windows::core::w!("LiquidBounceWry");
 
-fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<api::Result<DispatcherQueue>>) {
+fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<engine::Result<DispatcherQueue>>) {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
-    let setup = || -> api::Result<(DispatcherQueueController, State)> {
+    let setup = || -> engine::Result<(DispatcherQueueController, State)> {
         let controller = unsafe {
             CreateDispatcherQueueController(DispatcherQueueOptions {
                 dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32,
@@ -278,7 +281,7 @@ fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<api::Result<Disp
         let adapter = unsafe { device.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetDesc()) }
             .map(|desc| String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_string())
             .unwrap_or_default();
-        api::info(format!("Capturing pages on {adapter}"));
+        info(format!("Capturing pages on {adapter}"));
         let capture_device: IDirect3DDevice = unsafe {
             CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>().map_err(hresult)?)
                 .and_then(|d| d.cast())
