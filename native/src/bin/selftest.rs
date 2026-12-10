@@ -1,7 +1,7 @@
 //! Drives the engine the way the game does and checks what comes back: `selftest [out dir]`.
 
 use liquidbounce_wry::engine::{BrowserId, BrowserOptions, StartOptions};
-use liquidbounce_wry::event::{Event, EventKind, take_events};
+use liquidbounce_wry::event::{install_logger, take_events, Event, EventKind};
 use liquidbounce_wry::frame::Frame;
 use liquidbounce_wry::input::{Key, MouseButton, Pointer, MOD_CTRL, MOD_GUI};
 use liquidbounce_wry::Engine;
@@ -316,6 +316,7 @@ fn main() {
     let base = serve();
     let data_dir = std::env::temp_dir().join(format!("liquidbounce-wry-selftest-{}", std::process::id()));
 
+    install_logger();
     let started = Instant::now();
     let engine = match Engine::start(StartOptions { data_dir: data_dir.clone(), gpu_frames, render_node: None, formats: Vec::new() }) {
         Ok(engine) => engine,

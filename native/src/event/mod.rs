@@ -1,4 +1,7 @@
+mod logger;
+
 use crate::engine::BrowserId;
+pub use logger::install as install_logger;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,14 +49,3 @@ pub fn take_events() -> Vec<Event> {
     std::mem::take(&mut *EVENTS.lock().unwrap())
 }
 
-pub fn log(level: i32, message: impl Into<String>) {
-    push_event(0, EventKind::Log, level, message, "");
-}
-
-pub fn info(message: impl Into<String>) {
-    log(1, message);
-}
-
-pub fn warn(message: impl Into<String>) {
-    log(2, message);
-}

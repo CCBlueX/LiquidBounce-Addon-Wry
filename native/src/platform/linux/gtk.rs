@@ -2,10 +2,11 @@
 
 use super::TITLE_PREFIX;
 use crate::engine::{self, BrowserId, BrowserOptions, Error};
-use crate::event::{EventKind, push_event, warn};
+use crate::event::{EventKind, push_event};
 use crate::input::{Key, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::input::keys;
 use crate::page;
+use log::warn;
 use gtk::cairo::Operator;
 use gtk::gdk::ffi::{GDK_KEY_PRESS, GDK_KEY_RELEASE};
 use gtk::glib;
@@ -146,7 +147,7 @@ impl Gtk {
             gtk::main_quit();
         });
         if self.stopped.recv_timeout(Duration::from_secs(5)).is_err() {
-            warn("GTK did not stop in time");
+            warn!("GTK did not stop in time");
         }
     }
 }
