@@ -135,17 +135,16 @@ impl Test {
             if let Some(frame) = self.engine.take_frame(browser) {
                 self.frames += 1;
                 let image = match frame {
-                    Frame::Pixels { data, len, width: w, height: h, stride, bgra, flipped } if fits(w, h) => {
+                    Frame::Pixels { data, len, width: w, height: h, stride, bgra } if fits(w, h) => {
                         let data = unsafe { std::slice::from_raw_parts(data, len) };
-                        Some(Image::from_rows(data, w, h, stride as usize, bgra, flipped))
+                        Some(Image::from_rows(data, w, h, stride as usize, bgra, false))
                     }
                     Frame::DmaBuf { width, height, fourcc, modifier, .. } => {
                         println!("ok: dmabuf frame {width}x{height} fourcc {fourcc:#x} modifier {modifier:#x}");
                         return None;
                     }
                     Frame::SharedTexture { handle, width: w, height: h } if fits(w, h) => gpu::read_shared(handle, w, h),
-                    Frame::IoSurface { surface, width: w, height: h, flipped } if fits(w, h) =>
-                        gpu::read_surface(surface, w, h, flipped),
+                    Frame::IoSurface { surface, width: w, height: h } if fits(w, h) => gpu::read_surface(surface, w, h),
                     _ => None,
                 };
                 if let Some(image) = image {
@@ -278,14 +277,14 @@ mod gpu {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn read_surface(surface: i64, width: u32, height: u32, flipped: bool) -> Option<Image> {
+    pub fn read_surface(surface: i64, width: u32, height: u32) -> Option<Image> {
         use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
         let surface = unsafe { &*(surface as *const IOSurfaceRef) };
         unsafe {
             surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut());
             let stride = surface.bytes_per_row();
             let data = std::slice::from_raw_parts(surface.base_address().as_ptr() as *const u8, stride * height as usize);
-            let image = Image::from_rows(data, width, height, stride, true, flipped);
+            let image = Image::from_rows(data, width, height, stride, true, true);
             surface.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut());
             Some(image)
         }
@@ -297,7 +296,7 @@ mod gpu {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn read_surface(_surface: i64, _width: u32, _height: u32, _flipped: bool) -> Option<Image> {
+    pub fn read_surface(_surface: i64, _width: u32, _height: u32) -> Option<Image> {
         None
     }
 }
