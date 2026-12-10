@@ -332,8 +332,7 @@ impl Browser {
     pub fn take_frame(&mut self) -> Option<Frame> {
         if let Some(layers) = self.layers.as_mut().filter(|layers| layers.fresh) {
             layers.fresh = false;
-            return Some(Frame::IoSurface { surface: layers.surface_id(), width: self.width, height: self.height,
-                flipped: true });
+            return Some(Frame::IoSurface { surface: layers.surface_id(), width: self.width, height: self.height });
         }
         self.snapshot.borrow_mut().pixels.take()
     }

@@ -202,7 +202,7 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_pollE
 
 /// Writes the newest frame of a browser into `out` and returns its kind, 0 when there is no new one.
 ///
-/// `out` holds width, height, stride, flags (1 BGRA, 2 flipped), the address, handle or surface, the length in
+/// `out` holds width, height, stride, flags (1 BGRA), the address, handle or surface, the length in
 /// bytes, the buffer id, the fourcc, the modifier and the plane count, followed by fd, offset and stride per plane.
 #[no_mangle]
 pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_takeFrame(mut env: JNIEnv, _: JClass, id: jlong,
@@ -211,9 +211,9 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_takeF
         let Some(frame) = engine.take_frame(id as BrowserId) else { return Ok(0) };
         let mut values = [0i64; 32];
         let kind = match frame {
-            Frame::Pixels { data, len, width, height, stride, bgra, flipped } => {
-                values[..6].copy_from_slice(&[width as i64, height as i64, stride as i64,
-                    bgra as i64 | (flipped as i64) << 1, data as i64, len as i64]);
+            Frame::Pixels { data, len, width, height, stride, bgra } => {
+                values[..6].copy_from_slice(&[width as i64, height as i64, stride as i64, bgra as i64, data as i64,
+                    len as i64]);
                 1
             }
             Frame::DmaBuf { id, fds, offsets, strides, fourcc, modifier, width, height } => {
@@ -229,8 +229,8 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_takeF
                 values[..5].copy_from_slice(&[width as i64, height as i64, 0, 1, handle]);
                 3
             }
-            Frame::IoSurface { surface, width, height, flipped } => {
-                values[..5].copy_from_slice(&[width as i64, height as i64, 0, 1 | (flipped as i64) << 1, surface]);
+            Frame::IoSurface { surface, width, height } => {
+                values[..5].copy_from_slice(&[width as i64, height as i64, 0, 1, surface]);
                 4
             }
         };
