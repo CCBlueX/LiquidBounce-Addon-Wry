@@ -11,7 +11,7 @@ import net.ccbluex.liquidbounce.utils.client.env
 import net.ccbluex.liquidbounce.utils.client.error.ErrorHandler
 import net.ccbluex.liquidbounce.utils.kotlin.sortedInsert
 import net.ccbluex.liquidbounce.wry.browser.WryBrowser
-import net.ccbluex.liquidbounce.wry.frame.WryGpuImporter
+import net.ccbluex.liquidbounce.wry.frame.FrameImporter
 import net.ccbluex.liquidbounce.wry.natives.WryNative
 import org.apache.logging.log4j.LogManager
 
@@ -34,7 +34,7 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     override val browsers = mutableListOf<WryBrowser>()
     override val supportsIncognito = true
 
-    internal var gpuImporter: WryGpuImporter? = null
+    internal var gpuImporter: FrameImporter? = null
         private set
 
     override fun makeDependenciesAvailable(taskManager: TaskManager, whenAvailable: () -> Unit) {
@@ -59,7 +59,7 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
             return
         }
 
-        val importer = if (isBrowserAccelerationDisabled) null else WryGpuImporter.create()
+        val importer = if (isBrowserAccelerationDisabled) null else FrameImporter.create()
         gpuImporter = importer
         runCatching {
             WryNative.start(

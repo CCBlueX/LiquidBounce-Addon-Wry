@@ -11,7 +11,7 @@ import org.lwjgl.opengl.GL11
  * Opens the shared D3D11 textures WebView2's frames are copied into on Windows as textures of the game, by their NT
  * handles, as the client already does for Chromium's shared textures.
  */
-internal class WryD3D11Importer private constructor() : WryGpuImporter() {
+internal class SharedTextureImporter private constructor() : FrameImporter() {
 
     // The D3D11 textures are BGRA
     override val bgra = true
@@ -45,13 +45,13 @@ internal class WryD3D11Importer private constructor() : WryGpuImporter() {
 
         private val logger = LogManager.getLogger("LiquidBounce/Wry")
 
-        fun create(): WryD3D11Importer? {
+        fun create(): SharedTextureImporter? {
             val capabilities = GL.getCapabilities()
             if (!capabilities.GL_EXT_memory_object || !capabilities.GL_EXT_memory_object_win32) {
                 logger.info("The game's OpenGL can't open D3D11 textures, pages are copied through memory")
                 return null
             }
-            return WryD3D11Importer()
+            return SharedTextureImporter()
         }
 
     }
