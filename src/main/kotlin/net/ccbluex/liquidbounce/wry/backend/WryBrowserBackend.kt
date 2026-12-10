@@ -10,6 +10,7 @@ import net.ccbluex.liquidbounce.integration.task.TaskManager
 import net.ccbluex.liquidbounce.utils.client.error.ErrorHandler
 import net.ccbluex.liquidbounce.utils.client.mc
 import net.ccbluex.liquidbounce.utils.kotlin.sortedInsert
+import net.ccbluex.liquidbounce.wry.browser.PointerGrab
 import net.ccbluex.liquidbounce.wry.browser.WryBrowser
 import net.ccbluex.liquidbounce.wry.frame.FrameImporter
 import net.ccbluex.liquidbounce.wry.frame.GpuFrames
@@ -32,6 +33,7 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     override val browsers = mutableListOf<WryBrowser>()
     override val supportsIncognito = true
 
+    internal val pointerGrab = PointerGrab { browsers }
 
     internal var gpuImporter: FrameImporter? = null
         private set
@@ -167,6 +169,7 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     }
 
     internal fun removeBrowser(browser: WryBrowser) {
+        pointerGrab.forget(browser)
         browsers.remove(browser)
     }
 

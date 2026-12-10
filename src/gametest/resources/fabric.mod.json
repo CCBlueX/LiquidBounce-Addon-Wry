@@ -8,7 +8,8 @@
   "entrypoints": {
     "fabric-client-gametest": [
       "net.ccbluex.liquidbounce.wry.gametest.WryGameTest",
-      "net.ccbluex.liquidbounce.wry.gametest.FileDropGameTest"
+      "net.ccbluex.liquidbounce.wry.gametest.FileDropGameTest",
+      "net.ccbluex.liquidbounce.wry.gametest.DragGameTest"
     ]
   },
   "depends": {

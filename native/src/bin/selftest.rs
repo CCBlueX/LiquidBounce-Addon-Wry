@@ -17,8 +17,10 @@ html, body { margin: 0; background: transparent; font: 16px sans-serif; }
 #text { position: absolute; left: 40px; top: 300px; width: 300px; height: 40px; }
 #link { position: absolute; left: 40px; top: 400px; font-size: 32px; }
 #panel { position: absolute; left: 400px; top: 100px; width: 200px; height: 100px; background: rgba(0, 0, 255, 0.5); }
+#source { position: absolute; left: 650px; top: 300px; width: 100px; height: 80px; }
+#zone { position: absolute; left: 500px; top: 450px; width: 250px; height: 120px; }
 </style></head><body>
-<div id="marker"></div><div id="panel"></div>
+<div id="marker"></div><div id="panel"></div><div id="source" draggable="true"></div><div id="zone"></div>
 <input id="text"><a id="link" href="#linked">a link</a>
 <script>
 console.log(`ready ${innerWidth}x${innerHeight}`);
@@ -31,8 +33,11 @@ addEventListener('mousedown', (e) => console.log(`mousedown:${e.button}:${e.clie
 addEventListener('wheel', (e) => console.log('wheel:' + Math.sign(e.deltaY)));
 addEventListener('resize', () => console.log(`resize ${innerWidth}x${innerHeight}`));
 for (const type of ['dragenter', 'dragover']) addEventListener(type, (e) => e.preventDefault());
+source.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', 'moved'); console.log('dragstart'); });
+zone.addEventListener('drop', (e) => console.log('page-drop:' + e.dataTransfer.getData('text/plain')));
 addEventListener('drop', async (e) => {
   e.preventDefault();
+  if (!e.dataTransfer.files.length) return;
   const file = e.dataTransfer.files[0];
   console.log(`drop:${e.dataTransfer.files.length}:${file.name}:${(await file.text()).trim()}`);
 });
@@ -461,6 +466,15 @@ fn main() {
     }
     test.check(!test.events.iter().any(|e| e.kind == EventKind::Url), "the page stays after a drop");
     std::fs::remove_file(&dropped).ok();
+
+    test.input(browser, Pointer::Move, 700.0, 340.0);
+    test.input(browser, Pointer::Button(MouseButton::Left, true), 700.0, 340.0);
+    for step in 1..=10 {
+        test.input(browser, Pointer::Move, 700.0 - step as f64 * 8.0, 340.0 + step as f64 * 17.0);
+    }
+    test.input(browser, Pointer::Button(MouseButton::Left, false), 620.0, 510.0);
+    test.console("dragstart");
+    test.console("page-drop:moved");
 
     let missing = format!("{base}/missing");
     test.engine.with_browser(browser, move |browser| browser.navigate(&missing));
