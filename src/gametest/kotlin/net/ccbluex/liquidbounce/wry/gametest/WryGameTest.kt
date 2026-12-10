@@ -25,7 +25,10 @@ class WryGameTest : FabricClientGameTest {
         context.input.resizeWindow(1600, 900)
 
         // The selection takes keys once its text shows
-        context.waitFor({ it.gui.screen() is BrowserSelectionScreen && Splash.isSettled(SplashTimeline.Phase.CHOICE) }, 20 * 120)
+        context.waitFor(
+            { it.gui.screen() is BrowserSelectionScreen && Splash.isSettled(SplashTimeline.Phase.CHOICE) },
+            20 * 120
+        )
         context.waitTicks(20)
         context.takeScreenshot("Selection")
 

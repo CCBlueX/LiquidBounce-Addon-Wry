@@ -7,7 +7,7 @@ import org.apache.logging.log4j.LogManager
 /**
  * Offers the web view of the system, through Wry, as the browser of the client's interface, next to Chromium.
  */
-class WryAddon : LiquidBounceAddon() {
+public class WryAddon : LiquidBounceAddon() {
 
     override fun onInitialize() {
         if (!WryNative.isSupported) {
