@@ -20,7 +20,7 @@ internal object WebKitGtk {
     /**
      * The command that installs WebKitGTK on the player's distribution.
      */
-    private fun installCommand(): String {
+    fun installCommand(): String {
         val release = runCatching { File("/etc/os-release").readLines() }.getOrDefault(emptyList())
             .associate { it.substringBefore('=') to it.substringAfter('=').trim('"') }
         val ids = (listOf(release["ID"]) + release["ID_LIKE"].orEmpty().split(' ')).filterNotNull()
