@@ -25,6 +25,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use wry::raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use wry::{WebViewBuilder, WebViewExtMacOS};
 
 define_class!(
@@ -49,10 +50,10 @@ define_class!(
 
 struct AppKitParent(NonNull<c_void>);
 
-impl raw_window_handle::HasWindowHandle for AppKitParent {
-    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        let handle = raw_window_handle::AppKitWindowHandle::new(self.0);
-        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::AppKit(handle)) })
+impl HasWindowHandle for AppKitParent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let handle = AppKitWindowHandle::new(self.0);
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AppKit(handle)) })
     }
 }
 
