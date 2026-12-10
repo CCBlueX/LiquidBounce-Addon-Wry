@@ -107,7 +107,7 @@ struct State {
     toplevels: HashMap<BrowserId, ToplevelSurface>,
     sizes: HashMap<BrowserId, (u32, u32)>,
     fps: HashMap<BrowserId, u32>,
-    last_frame_callbacks: HashMap<BrowserId, Instant>,
+    next_frame_callbacks: HashMap<BrowserId, Instant>,
     buffer_ids: HashMap<ObjectId, u64>,
     next_buffer_id: u64,
     started: Instant,
@@ -169,7 +169,7 @@ impl State {
                 self.toplevels.remove(&browser);
                 self.sizes.remove(&browser);
                 self.fps.remove(&browser);
-                self.last_frame_callbacks.remove(&browser);
+                self.next_frame_callbacks.remove(&browser);
             }
         }
     }
@@ -211,23 +211,25 @@ impl State {
         pointer.frame(self);
     }
 
-    /// Lets each browser's window draw its next frame at the rate it was given.
-    fn frame_callbacks(&mut self) {
+    /// Lets each browser's window draw its next frame at the rate it was given, and returns when the next is due.
+    fn frame_callbacks(&mut self) -> Duration {
         let now = Instant::now();
         let time = self.time();
+        let mut wait = Duration::from_millis(16);
         for (browser, toplevel) in &self.toplevels {
             let interval = Duration::from_secs_f64(1.0 / *self.fps.get(browser).unwrap_or(&60) as f64);
-            let last = self.last_frame_callbacks.entry(*browser).or_insert(now - interval);
-            if now.duration_since(*last) < interval {
-                continue;
+            let next = self.next_frame_callbacks.entry(*browser).or_insert(now);
+            if *next <= now {
+                *next = if *next + interval > now { *next + interval } else { now + interval };
+                with_states(toplevel.wl_surface(), |states| {
+                    for callback in states.cached_state.get::<SurfaceAttributes>().current().frame_callbacks.drain(..) {
+                        callback.done(time);
+                    }
+                });
             }
-            *last = now;
-            with_states(toplevel.wl_surface(), |states| {
-                for callback in states.cached_state.get::<SurfaceAttributes>().current().frame_callbacks.drain(..) {
-                    callback.done(time);
-                }
-            });
+            wait = wait.min(next.duration_since(now));
         }
+        wait
     }
 }
 
@@ -464,7 +466,7 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
             toplevels: HashMap::new(),
             sizes: HashMap::new(),
             fps: HashMap::new(),
-            last_frame_callbacks: HashMap::new(),
+            next_frame_callbacks: HashMap::new(),
             buffer_ids: HashMap::new(),
             next_buffer_id: 0,
             started: Instant::now(),
@@ -483,9 +485,8 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
             unsafe { display.get_mut().dispatch_clients(state).ok() };
             Ok(PostAction::Continue)
         }).map_err(|inserted| failed(inserted.error))?;
-        handle.insert_source(Timer::from_duration(Duration::from_millis(4)), |_, _, state| {
-            state.frame_callbacks();
-            TimeoutAction::ToDuration(Duration::from_millis(4))
+        handle.insert_source(Timer::immediate(), |_, _, state| {
+            TimeoutAction::ToDuration(state.frame_callbacks())
         }).map_err(|inserted| failed(inserted.error))?;
         Ok((event_loop, state))
     };
