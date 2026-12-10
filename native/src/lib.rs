@@ -7,5 +7,7 @@ pub mod input;
 mod java;
 pub mod page;
 mod platform;
+#[cfg(test)]
+mod tests;
 
 pub use platform::Engine;

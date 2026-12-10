@@ -64,6 +64,9 @@ jobs:
         run: cargo clippy --locked --all-targets ${TARGET:+--target "$TARGET"} -- -D warnings
         env:
           TARGET: ${{ matrix.target }}
+      - name: Test
+        if: ${{ !matrix.target }}
+        run: cargo test --locked --lib
       - name: Build
         run: cargo build --release --locked ${TARGET:+--target "$TARGET"}
         env:

@@ -2,12 +2,24 @@ mod logger;
 
 use crate::engine::BrowserId;
 pub use logger::install as install_logger;
+use serde::Deserialize;
 use std::sync::Mutex;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(i32)]
+pub enum Level {
+    Debug = 0,
+    #[serde(alias = "log")]
+    Info = 1,
+    Warn = 2,
+    Error = 3,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(i32)]
 pub enum EventKind {
-    /// `code` is the level: 0 debug, 1 info, 2 warning, 3 error.
+    /// `code` is the [Level].
     Log = 0,
     /// `text` is the URL.
     Loading = 1,
