@@ -18,6 +18,7 @@ import net.ccbluex.liquidbounce.integration.backend.input.InputHandler
 import net.ccbluex.liquidbounce.integration.backend.input.InputListener
 import net.ccbluex.liquidbounce.utils.client.mc
 import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
+import net.ccbluex.liquidbounce.wry.frame.Frame
 import net.ccbluex.liquidbounce.wry.natives.WryEvent
 import net.ccbluex.liquidbounce.wry.natives.WryNative
 import net.minecraft.client.gui.render.TextureSetup
@@ -53,7 +54,6 @@ internal class WryBrowser(
     private var size = viewport.getScaledDimensions(GlobalBrowserSettings.quality)
     private var isClosed = false
 
-    private val frame = LongArray(32)
     private var uploadTexture: GpuTexture? = null
     private var uploadView: GpuTextureView? = null
     private var shown: BrowserTexture? = null
@@ -183,23 +183,17 @@ internal class WryBrowser(
             return
         }
 
-        when (WryNative.takeFrame(id, frame)) {
-            WryNative.FRAME_PIXELS -> upload(
-                address = frame[4],
-                length = frame[5].toInt(),
-                width = frame[0].toInt(),
-                height = frame[1].toInt(),
-                stride = frame[2].toInt(),
-                bgra = frame[3] and 1L != 0L
-            )
-            WryNative.FRAME_DMA_BUF, WryNative.FRAME_SHARED_TEXTURE, WryNative.FRAME_IO_SURFACE -> {
+        when (val frame = Frame.take(id)) {
+            is Frame.Pixels -> upload(frame)
+            is Frame.Buffer -> {
                 val importer = backend.gpuImporter ?: return
                 val texture = importer.texture(frame) ?: return backend.useMemoryFrames()
-                shownBuffer = importer.id(frame)
+                shownBuffer = frame.id
                 shown = BrowserTexture(
                     TextureSetup.singleTexture(texture, sampler), viewport.width, viewport.height, importer.bgra
                 )
             }
+            null -> Unit
         }
     }
 
@@ -210,8 +204,9 @@ internal class WryBrowser(
         }
     }
 
-    @Suppress("LongParameterList")
-    private fun upload(address: Long, length: Int, width: Int, height: Int, stride: Int, bgra: Boolean) {
+    private fun upload(frame: Frame.Pixels) {
+        val width = frame.width
+        val height = frame.height
         val device = RenderSystem.getDevice()
         var texture = uploadTexture
         var view = uploadView
@@ -234,11 +229,11 @@ internal class WryBrowser(
 
         val encoder = device.createCommandEncoder()
         val staging = encoder.transientMemory()
-            .uploadStaging(MemoryUtil.memByteBuffer(address, length), 4L, GpuBuffer.USAGE_COPY_SRC)
-        encoder.copyBufferToTexture(staging, 0, 0, stride / 4, height, texture, 0, 0, width, height, 0, 0)
+            .uploadStaging(MemoryUtil.memByteBuffer(frame.address, frame.length), 4L, GpuBuffer.USAGE_COPY_SRC)
+        encoder.copyBufferToTexture(staging, 0, 0, frame.stride / 4, height, texture, 0, 0, width, height, 0, 0)
 
         shownBuffer = null
-        shown = BrowserTexture(TextureSetup.singleTexture(view, sampler), viewport.width, viewport.height, bgra)
+        shown = BrowserTexture(TextureSetup.singleTexture(view, sampler), viewport.width, viewport.height, frame.bgra)
     }
 
     internal fun onEvent(event: WryEvent) {

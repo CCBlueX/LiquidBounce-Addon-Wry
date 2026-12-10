@@ -16,20 +16,20 @@ internal class SharedTextureImporter private constructor() : FrameImporter() {
     // The D3D11 textures are BGRA
     override val bgra = true
 
-    override fun id(frame: LongArray) = frame[4]
-
-    override fun import(frame: LongArray, width: Int, height: Int): Imported? {
+    override fun import(buffer: Frame.Buffer): Imported? {
         val memory = EXTMemoryObject.glCreateMemoryObjectsEXT()
         if (memory == 0) {
             fail("glCreateMemoryObjectsEXT failed")
             return null
         }
         EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(
-            memory, 0L, EXTMemoryObjectWin32.GL_HANDLE_TYPE_D3D11_IMAGE_EXT, id(frame)
+            memory, 0L, EXTMemoryObjectWin32.GL_HANDLE_TYPE_D3D11_IMAGE_EXT, buffer.id
         )
         val texture = GL11.glGenTextures()
         GlStateManager._bindTexture(texture)
-        EXTMemoryObject.glTexStorageMem2DEXT(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, width, height, memory, 0L)
+        EXTMemoryObject.glTexStorageMem2DEXT(
+            GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, buffer.width, buffer.height, memory, 0L
+        )
         EXTMemoryObject.glDeleteMemoryObjectsEXT(memory)
         val error = GL11.glGetError()
         GlStateManager._bindTexture(0)
@@ -38,7 +38,7 @@ internal class SharedTextureImporter private constructor() : FrameImporter() {
             fail("importing a shared texture failed with 0x${Integer.toHexString(error)}")
             return null
         }
-        return wrap(texture, width, height)
+        return wrap(texture, buffer.width, buffer.height)
     }
 
     companion object {
