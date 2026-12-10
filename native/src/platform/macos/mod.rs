@@ -6,7 +6,10 @@
 mod browser;
 mod navigation;
 
-use crate::api::{self, BrowserId, BrowserOptions, Frame, Key, Pointer, StartOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, StartOptions};
+use crate::event::info;
+use crate::frame::Frame;
+use crate::input::{Key, Pointer};
 use browser::Browser;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -31,7 +34,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn start(options: StartOptions) -> api::Result<Self> {
+    pub fn start(options: StartOptions) -> engine::Result<Self> {
         let mtm = MainThreadMarker::new()
             .ok_or("Wry has to run on the main thread, which the launcher gives the game with -XstartOnFirstThread")?;
 
@@ -47,7 +50,7 @@ impl Engine {
         let device = MTLCreateSystemDefaultDevice();
         let queue = device.as_ref().and_then(|device| device.newCommandQueue());
         if let Some(device) = &device {
-            api::info(format!("Rendering pages on {}", device.name()));
+            info(format!("Rendering pages on {}", device.name()));
         }
         let gpu_frames = options.gpu_frames && queue.is_some();
         Ok(Self { mtm, gpu_frames, device, queue, browsers: HashMap::new(), next_id: 0 })
@@ -81,7 +84,7 @@ impl Engine {
         }
     }
 
-    pub fn create_browser(&mut self, options: BrowserOptions) -> api::Result<BrowserId> {
+    pub fn create_browser(&mut self, options: BrowserOptions) -> engine::Result<BrowserId> {
         self.next_id += 1;
         let id = self.next_id;
         let gpu = self.gpu_frames.then(|| (self.device.clone().unwrap(), self.queue.clone().unwrap()));

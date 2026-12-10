@@ -1,9 +1,11 @@
 //! One page: its WebView2 composition controller, the visual it draws into, and the capture of that visual.
 
 use super::{hresult, State, WINDOW_CLASS};
-use crate::api::{self, BrowserId, BrowserOptions, EventKind, Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI,
-    MOD_SHIFT};
-use crate::{keys, script};
+use crate::engine::{self, BrowserId, BrowserOptions};
+use crate::event::{Event, EventKind, push, push_event, warn};
+use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
+use crate::input::keys;
+use crate::page;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -214,7 +216,7 @@ impl Targets {
 /// Tells the game that shared textures are gone.
 fn gone(handles: &[i64]) {
     for &handle in handles {
-        api::push(api::Event { browser: 0, kind: EventKind::BufferGone, code: 0, value: handle, text: String::new(),
+        push(Event { browser: 0, kind: EventKind::BufferGone, code: 0, value: handle, text: String::new(),
             detail: String::new() });
     }
 }
@@ -243,7 +245,7 @@ fn error_text(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
 }
 
 impl Browser {
-    pub fn create(id: BrowserId, options: &BrowserOptions, state: &mut State) -> api::Result<Self> {
+    pub fn create(id: BrowserId, options: &BrowserOptions, state: &mut State) -> engine::Result<Self> {
         let (width, height) = (options.width, options.height);
         let window = unsafe {
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WINDOW_CLASS, PCWSTR::null(), WS_POPUP, 0, 0,
@@ -319,17 +321,17 @@ impl Browser {
             settings.SetIsZoomControlEnabled(false)?;
             settings.SetIsStatusBarEnabled(false)?;
 
-            webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script::INIT_SCRIPT),
+            webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(page::INIT_SCRIPT),
                 &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
             webview.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
-                    script::dispatch(id, &string(|value| args.TryGetWebMessageAsString(value)));
+                    page::dispatch(id, &string(|value| args.TryGetWebMessageAsString(value)));
                 }
                 Ok(())
             })), &mut token)?;
             webview.add_NavigationStarting(&NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
-                    api::push_event(id, EventKind::Loading, 0, string(|value| args.Uri(value)), "");
+                    push_event(id, EventKind::Loading, 0, string(|value| args.Uri(value)), "");
                 }
                 Ok(())
             })), &mut token)?;
@@ -345,15 +347,15 @@ impl Browser {
                     args2.HttpStatusCode(&mut http_status).ok();
                 }
                 if success.as_bool() || (http_status >= 400 && status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN) {
-                    api::push_event(id, EventKind::Loaded, http_status, url, "");
+                    push_event(id, EventKind::Loaded, http_status, url, "");
                 } else if status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
-                    api::push_event(id, EventKind::Failed, status.0, url, error_text(status));
+                    push_event(id, EventKind::Failed, status.0, url, error_text(status));
                 }
                 Ok(())
             })), &mut token)?;
             webview.add_SourceChanged(&SourceChangedEventHandler::create(Box::new(move |sender, _| {
                 if let Some(sender) = sender {
-                    api::push_event(id, EventKind::Url, 0, string(|value| sender.Source(value)), "");
+                    push_event(id, EventKind::Url, 0, string(|value| sender.Source(value)), "");
                 }
                 Ok(())
             })), &mut token)?;
@@ -364,7 +366,7 @@ impl Browser {
                 Ok(())
             })), &mut token)?;
             webview.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(move |_, _| {
-                api::push_event(id, EventKind::Failed, -2, "", "The page's process ended");
+                push_event(id, EventKind::Failed, -2, "", "The page's process ended");
                 Ok(())
             })), &mut token)?;
         }
@@ -385,7 +387,7 @@ impl Browser {
             let size = frame.ContentSize()?;
             let texture: ID3D11Texture2D = unsafe { frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()? };
             if let Err(error) = targets.lock().unwrap().frame(&texture, size.Width as u32, size.Height as u32) {
-                api::warn(format!("A frame could not be taken: {}", hresult(error)));
+                warn(format!("A frame could not be taken: {}", hresult(error)));
             }
             frame.Close()?;
             Ok(())
@@ -433,7 +435,7 @@ impl Browser {
         }
         match self.start_capture(state) {
             Ok(capture) => self.capture = Some(capture),
-            Err(error) => api::warn(format!("The page can't be captured at {width}x{height}: {}", hresult(error))),
+            Err(error) => warn(format!("The page can't be captured at {width}x{height}: {}", hresult(error))),
         }
     }
 

@@ -1,9 +1,12 @@
 //! One page: an invisible window with Wry's WKWebView, and the ways its frames reach the game.
 
 use super::navigation::NavigationDelegate;
-use crate::api::{self, BrowserId, BrowserOptions, EventKind, Frame, Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL,
-    MOD_GUI, MOD_SHIFT};
-use crate::{keys, script};
+use crate::engine::{self, BrowserId, BrowserOptions};
+use crate::event::{Event, EventKind, push, push_event, warn};
+use crate::frame::Frame;
+use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
+use crate::input::keys;
+use crate::page;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -184,7 +187,7 @@ fn has_content(layer: &CALayer) -> bool {
 
 impl Browser {
     pub fn create(id: BrowserId, options: &BrowserOptions, gpu: Option<(Device, Queue)>, mtm: MainThreadMarker)
-        -> api::Result<Self> {
+        -> engine::Result<Self> {
         let (width, height) = (options.width, options.height);
         // On screen for WebKit, which stops pages nobody could see, but invisible and click-through for the player
         let top = NSScreen::mainScreen(mtm).map_or(height as f64, |screen| screen.frame().size.height);
@@ -206,8 +209,8 @@ impl Browser {
             .with_incognito(options.incognito)
             // The first click would otherwise only activate the window, which never becomes key
             .with_accept_first_mouse(true)
-            .with_initialization_script(script::INIT_SCRIPT)
-            .with_ipc_handler(move |request| script::dispatch(id, request.body()))
+            .with_initialization_script(page::INIT_SCRIPT)
+            .with_ipc_handler(move |request| page::dispatch(id, request.body()))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .with_bounds(wry::Rect {
                 position: wry::dpi::LogicalPosition::new(0, 0).into(),
@@ -258,7 +261,7 @@ impl Browser {
         let url = unsafe { self.wk.URL() }.and_then(|url| url.absoluteString()).map(|url| url.to_string())
             .unwrap_or_default();
         if url != self.last_url {
-            api::push_event(self.id, EventKind::Url, 0, url.clone(), "");
+            push_event(self.id, EventKind::Url, 0, url.clone(), "");
             self.last_url = url;
         }
         if !self.is_due() {
@@ -289,7 +292,7 @@ impl Browser {
             gone(old.surface_id());
         }
         if hosts_remotely(&layer, 0) {
-            api::warn("WebKit shows the page through the window server, it is copied through memory");
+            warn("WebKit shows the page through the window server, it is copied through memory");
             self.gpu = None;
             return;
         }
@@ -556,6 +559,6 @@ impl Browser {
 }
 
 fn gone(surface: i64) {
-    api::push(api::Event { browser: 0, kind: EventKind::BufferGone, code: 0, value: surface, text: String::new(),
+    push(Event { browser: 0, kind: EventKind::BufferGone, code: 0, value: surface, text: String::new(),
         detail: String::new() });
 }

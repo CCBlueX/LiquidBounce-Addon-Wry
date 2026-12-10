@@ -2,7 +2,9 @@
 //! window commits arrives here as a buffer: shared memory, or a dmabuf when the game's GPU can import it.
 
 use super::{DmaBufFrame, ShmFrame, Slots, TITLE_PREFIX};
-use crate::api::{self, BrowserId, EventKind, MouseButton, Pointer};
+use crate::engine::{self, BrowserId};
+use crate::event::{Event, EventKind, info, push, warn};
+use crate::input::{MouseButton, Pointer};
 use smithay::backend::allocator::{dmabuf::Dmabuf, Format, Fourcc, Modifier};
 use smithay::backend::input::{Axis, AxisSource, ButtonState};
 use smithay::input::keyboard::XkbConfig;
@@ -48,7 +50,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn start(socket: &Path, slots: Slots, render_node: Option<&Path>, formats: Vec<(u32, u64)>) -> api::Result<Self> {
+    pub fn start(socket: &Path, slots: Slots, render_node: Option<&Path>, formats: Vec<(u32, u64)>) -> engine::Result<Self> {
         let socket = socket.to_path_buf();
         let render_node = render_node.map(Path::to_path_buf);
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -226,7 +228,7 @@ impl State {
 impl BufferHandler for State {
     fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
         if let Some(id) = self.buffer_ids.remove(&buffer.id()) {
-            api::push(api::Event { browser: 0, kind: EventKind::BufferGone, code: 0, value: id as i64, text: String::new(),
+            push(Event { browser: 0, kind: EventKind::BufferGone, code: 0, value: id as i64, text: String::new(),
                 detail: String::new() });
         }
     }
@@ -316,7 +318,7 @@ impl CompositorHandler for State {
             }
         });
         if copied.is_err() {
-            api::warn("A window committed a buffer that is neither shared memory nor a dmabuf");
+            warn("A window committed a buffer that is neither shared memory nor a dmabuf");
         }
         buffer.release();
     }
@@ -396,10 +398,10 @@ delegate_seat!(State);
 delegate_data_device!(State);
 delegate_output!(State);
 
-type Ready = api::Result<(channel::Sender<Command>, LoopSignal)>;
+type Ready = engine::Result<(channel::Sender<Command>, LoopSignal)>;
 
 fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec<(u32, u64)>, ready: mpsc::Sender<Ready>) {
-    let setup = || -> api::Result<(EventLoop<'static, State>, State)> {
+    let setup = || -> engine::Result<(EventLoop<'static, State>, State)> {
         let event_loop: EventLoop<State> = EventLoop::try_new().map_err(|e| e.to_string())?;
         let display: Display<State> = Display::new().map_err(|e| e.to_string())?;
         let dh = display.handle();
@@ -407,7 +409,7 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
         let mut dmabuf = DmabufState::new();
         let dmabuf_global = render_node.as_deref().and_then(|node| {
             let Some(device) = fs::metadata(node).ok().map(|metadata| metadata.rdev()) else {
-                api::warn(format!("Render node {} not found, the page is copied through memory", node.display()));
+                warn(format!("Render node {} not found, the page is copied through memory", node.display()));
                 return None;
             };
             let mut formats: Vec<Format> = formats.iter()
@@ -419,7 +421,7 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
                     .collect();
             }
             let feedback = DmabufFeedbackBuilder::new(device, formats).build().ok()?;
-            api::info(format!("Offering dmabufs on {}", node.display()));
+            info(format!("Offering dmabufs on {}", node.display()));
             Some(dmabuf.create_global_with_default_feedback::<State>(&dh, &feedback))
         });
 
