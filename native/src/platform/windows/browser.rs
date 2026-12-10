@@ -1,4 +1,4 @@
-//! One page: its WebView2 composition controller, the visual it draws into, and the capture of that visual.
+//! One page: Wry's WebView2 on a composition controller, the visual it draws into, and the capture of that visual.
 
 use super::{hresult, State, WINDOW_CLASS};
 use crate::engine::{self, BrowserId, BrowserOptions};
@@ -7,6 +7,8 @@ use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SH
 use crate::input::keys;
 use crate::page;
 use serde_json::json;
+use std::num::NonZeroIsize;
+use std::result;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -23,14 +25,30 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_numerics::Vector2;
+use wry::dpi::{PhysicalPosition, PhysicalSize};
+use wry::raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
+use wry::{NewWindowResponse, Rect, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+
+struct HostWindow(HWND);
+
+impl HasWindowHandle for HostWindow {
+    fn window_handle(&self) -> result::Result<WindowHandle<'_>, HandleError> {
+        let handle = Win32WindowHandle::new(NonZeroIsize::new(self.0 .0 as isize).ok_or(HandleError::Unavailable)?);
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(handle)) })
+    }
+}
+
+fn bounds(width: u32, height: u32) -> Rect {
+    Rect { position: PhysicalPosition::new(0, 0).into(), size: PhysicalSize::new(width, height).into() }
+}
 
 pub struct Browser {
     id: BrowserId,
     window: HWND,
     root: ContainerVisual,
+    webview: WebView,
     composition: ICoreWebView2CompositionController,
-    controller: ICoreWebView2Controller,
-    webview: ICoreWebView2,
     capture: Option<Capture>,
     targets: Arc<Mutex<Targets>>,
     /// Mouse buttons held, as WebView2's virtual keys.
@@ -253,41 +271,39 @@ impl Browser {
         }.map_err(hresult)?;
 
         let root = state.compositor.CreateContainerVisual().map_err(hresult)?;
-        root.SetSize(windows_numerics::Vector2 { X: width as f32, Y: height as f32 }).map_err(hresult)?;
+        root.SetSize(Vector2 { X: width as f32, Y: height as f32 }).map_err(hresult)?;
 
-        let environment: ICoreWebView2Environment10 = state.environment.cast().map_err(hresult)?;
-        let controller_options = unsafe { environment.CreateCoreWebView2ControllerOptions() }.map_err(hresult)?;
-        unsafe { controller_options.SetIsInPrivateModeEnabled(options.incognito) }.map_err(hresult)?;
-        let (tx, rx) = std::sync::mpsc::channel();
-        CreateCoreWebView2CompositionControllerCompletedHandler::wait_for_async_operation(
-            Box::new(move |handler| unsafe {
-                environment.CreateCoreWebView2CompositionControllerWithOptions(window, &controller_options, &handler)
-                    .map_err(webview2_com::Error::WindowsError)
-            }),
-            Box::new(move |result, controller| {
-                tx.send(result.map(|_| controller)).ok();
-                Ok(())
-            }),
-        ).map_err(|e| format!("{e:?}"))?;
-        let composition: ICoreWebView2CompositionController = rx.recv().map_err(|e| e.to_string())?
-            .map_err(hresult)?
-            .ok_or("No WebView2 controller")?;
+        let builder = match &state.environment {
+            Some(environment) => WebViewBuilder::new().with_environment(environment.clone()),
+            // Chromium stops drawing pages it thinks are covered, and the page's window is never on screen
+            None => WebViewBuilder::new_with_web_context(&mut state.web_context).with_additional_browser_args(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion"),
+        };
+        let webview = builder
+            .with_composition_visual_target(root.cast().map_err(hresult)?)
+            .with_transparent(true)
+            .with_incognito(options.incognito)
+            .with_hotkeys_zoom(false)
+            .with_default_context_menus(false)
+            .with_focused(false)
+            .with_initialization_script(page::INIT_SCRIPT)
+            .with_ipc_handler(move |request| page::dispatch(id, request.body()))
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_bounds(bounds(width, height))
+            .build_as_child(&HostWindow(window))
+            .map_err(|e| e.to_string())?;
+        state.environment.get_or_insert_with(|| webview.environment());
 
-        let controller: ICoreWebView2Controller = composition.cast().map_err(hresult)?;
-        let webview = unsafe {
-            composition.SetRootVisualTarget(&root).map_err(hresult)?;
-            if let Ok(controller3) = controller.cast::<ICoreWebView2Controller3>() {
-                // One pixel of the page is one pixel of the texture, whatever the monitor's scale
+        let controller = webview.controller();
+        let composition = controller.cast::<ICoreWebView2CompositionController>().map_err(hresult)?;
+        if let Ok(controller3) = controller.cast::<ICoreWebView2Controller3>() {
+            // One pixel of the page is one pixel of the texture, whatever the monitor's scale
+            unsafe {
                 controller3.SetShouldDetectMonitorScaleChanges(false).ok();
                 controller3.SetRasterizationScale(1.0).ok();
             }
-            controller.SetBounds(RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 }).map_err(hresult)?;
-            controller.SetZoomFactor(options.zoom).ok();
-            controller.cast::<ICoreWebView2Controller2>().map_err(hresult)?
-                .SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 }).map_err(hresult)?;
-            controller.SetIsVisible(true).map_err(hresult)?;
-            controller.CoreWebView2().map_err(hresult)?
-        };
+        }
+        webview.zoom(options.zoom).ok();
 
         let targets = Arc::new(Mutex::new(Targets {
             id,
@@ -303,7 +319,7 @@ impl Browser {
             staging: None,
             query: None,
         }));
-        let mut browser = Self { id, window, root, composition, controller, webview, capture: None, targets, buttons: 0 };
+        let mut browser = Self { id, window, root, webview, composition, capture: None, targets, buttons: 0 };
         browser.connect().map_err(hresult)?;
         browser.cdp("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }));
         browser.navigate(&options.url);
@@ -313,22 +329,9 @@ impl Browser {
 
     fn connect(&self) -> windows::core::Result<()> {
         let id = self.id;
-        let webview = &self.webview;
+        let webview = self.webview.webview();
         let mut token = 0i64;
         unsafe {
-            let settings = webview.Settings()?;
-            settings.SetAreDefaultContextMenusEnabled(false)?;
-            settings.SetIsZoomControlEnabled(false)?;
-            settings.SetIsStatusBarEnabled(false)?;
-
-            webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(page::INIT_SCRIPT),
-                &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
-            webview.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
-                    page::dispatch(id, &string(|value| args.TryGetWebMessageAsString(value)));
-                }
-                Ok(())
-            })), &mut token)?;
             webview.add_NavigationStarting(&NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
                     push_event(id, EventKind::Loading, 0, string(|value| args.Uri(value)), "");
@@ -356,12 +359,6 @@ impl Browser {
             webview.add_SourceChanged(&SourceChangedEventHandler::create(Box::new(move |sender, _| {
                 if let Some(sender) = sender {
                     push_event(id, EventKind::Url, 0, string(|value| sender.Source(value)), "");
-                }
-                Ok(())
-            })), &mut token)?;
-            webview.add_NewWindowRequested(&NewWindowRequestedEventHandler::create(Box::new(|_, args| {
-                if let Some(args) = args {
-                    args.SetHandled(true)?;
                 }
                 Ok(())
             })), &mut token)?;
@@ -400,39 +397,37 @@ impl Browser {
         let method = HSTRING::from(method);
         let params = HSTRING::from(params.to_string());
         unsafe {
-            self.webview.CallDevToolsProtocolMethod(&method, &params,
+            self.webview.webview().CallDevToolsProtocolMethod(&method, &params,
                 &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())))).ok();
         }
     }
 
     pub fn navigate(&self, url: &str) {
-        unsafe { self.webview.Navigate(&HSTRING::from(url)).ok() };
+        self.webview.load_url(url).ok();
     }
 
     pub fn reload(&self, ignore_cache: bool) {
         if ignore_cache {
             self.cdp("Page.reload", json!({ "ignoreCache": true }));
         } else {
-            unsafe { self.webview.Reload().ok() };
+            self.webview.reload().ok();
         }
     }
 
     pub fn go_back(&self) {
-        unsafe { self.webview.GoBack().ok() };
+        self.webview.go_back().ok();
     }
 
     pub fn go_forward(&self) {
-        unsafe { self.webview.GoForward().ok() };
+        self.webview.go_forward().ok();
     }
 
     pub fn resize(&mut self, width: u32, height: u32, zoom: f64, state: &State) {
         self.capture = None;
         self.targets.lock().unwrap().resize(width, height);
-        self.root.SetSize(windows_numerics::Vector2 { X: width as f32, Y: height as f32 }).ok();
-        unsafe {
-            self.controller.SetBounds(RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 }).ok();
-            self.controller.SetZoomFactor(zoom).ok();
-        }
+        self.root.SetSize(Vector2 { X: width as f32, Y: height as f32 }).ok();
+        self.webview.set_bounds(bounds(width, height)).ok();
+        self.webview.zoom(zoom).ok();
         match self.start_capture(state) {
             Ok(capture) => self.capture = Some(capture),
             Err(error) => warn(format!("The page can't be captured at {width}x{height}: {}", hresult(error))),
@@ -544,9 +539,8 @@ impl Browser {
         self.capture = None;
         let handles: Vec<i64> = self.targets.lock().unwrap().ring.iter().map(|shared| shared.handle.0 as i64).collect();
         gone(&handles);
-        unsafe {
-            self.controller.Close().ok();
-            DestroyWindow(self.window).ok();
-        }
+        let window = self.window;
+        drop(self);
+        unsafe { DestroyWindow(window).ok() };
     }
 }

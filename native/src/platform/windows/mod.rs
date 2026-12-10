@@ -1,5 +1,5 @@
-//! Windows: WebView2 in composition mode on a thread of its own. Each page draws into a composition visual that is
-//! never shown, and Windows.Graphics.Capture hands out every frame of it as a D3D11 texture.
+//! Windows: WebView2 through Wry, in composition mode on a thread of its own. Each page draws into a composition
+//! visual that is never shown, and Windows.Graphics.Capture hands out every frame of it as a D3D11 texture.
 
 mod browser;
 
@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{take_pwstr, CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler};
-use windows::core::{Interface, HSTRING, PCWSTR, PWSTR};
+use webview2_com::take_pwstr;
+use windows::core::{Interface, PCWSTR, PWSTR};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::System::{DispatcherQueue, DispatcherQueueController, DispatcherQueueHandler};
 use windows::UI::Composition::Compositor;
@@ -28,6 +28,7 @@ use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDev
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_STA,
     DQTYPE_THREAD_CURRENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use wry::WebContext;
 
 /// What the capture thread and the render thread share of a browser.
 #[derive(Default)]
@@ -48,7 +49,9 @@ type Slots = Arc<Mutex<HashMap<BrowserId, Slot>>>;
 
 /// What lives on the WebView2 thread.
 struct State {
-    environment: ICoreWebView2Environment,
+    web_context: WebContext,
+    /// Of the first page, which the pages after it share.
+    environment: Option<ICoreWebView2Environment>,
     compositor: Compositor,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -249,26 +252,6 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> windows::core::Result<(ID3D11Device
     Ok((device.unwrap(), context.unwrap()))
 }
 
-fn environment(data_dir: &std::path::Path) -> engine::Result<ICoreWebView2Environment> {
-    let options = CoreWebView2EnvironmentOptions::default();
-    // Chromium stops drawing pages it thinks are covered, and the page's window is never on screen
-    unsafe { options.set_additional_browser_arguments("--disable-features=CalculateNativeWinOcclusion".into()) };
-    let options: ICoreWebView2EnvironmentOptions = options.into();
-    let data_dir = HSTRING::from(data_dir.as_os_str());
-    let (tx, rx) = mpsc::channel();
-    CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
-        Box::new(move |handler| unsafe {
-            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &data_dir, &options, &handler)
-                .map_err(webview2_com::Error::WindowsError)
-        }),
-        Box::new(move |result, environment| {
-            tx.send(result.map(|_| environment)).ok();
-            Ok(())
-        }),
-    ).map_err(|e| format!("{e:?}"))?;
-    rx.recv().map_err(|e| e.to_string())?.map_err(hresult)?.ok_or_else(|| "No WebView2 environment".to_string())
-}
-
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -299,7 +282,6 @@ fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<engine::Result<D
         };
         let compositor = Compositor::new().map_err(hresult)?;
         std::fs::create_dir_all(&options.data_dir).ok();
-        let environment = environment(&options.data_dir)?;
 
         unsafe {
             let instance = GetModuleHandleW(None).map_err(hresult)?;
@@ -312,7 +294,8 @@ fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<engine::Result<D
         }
 
         Ok((controller, State {
-            environment,
+            web_context: WebContext::new(Some(options.data_dir)),
+            environment: None,
             compositor,
             device,
             context,
