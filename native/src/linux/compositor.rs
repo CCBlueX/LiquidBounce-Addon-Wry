@@ -25,7 +25,9 @@ use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, ToplevelSurfac
 use smithay::wayland::shm::{with_buffer_contents, ShmHandler, ShmState};
 use smithay::{delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell};
 use std::collections::HashMap;
+use std::fs;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -394,12 +396,6 @@ delegate_seat!(State);
 delegate_data_device!(State);
 delegate_output!(State);
 
-fn device_of(path: &Path) -> Option<libc::dev_t> {
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    (unsafe { libc::stat(path.as_ptr(), &mut stat) } == 0).then_some(stat.st_rdev)
-}
-
 type Ready = api::Result<(channel::Sender<Command>, LoopSignal)>;
 
 fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec<(u32, u64)>, ready: mpsc::Sender<Ready>) {
@@ -410,7 +406,7 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
 
         let mut dmabuf = DmabufState::new();
         let dmabuf_global = render_node.as_deref().and_then(|node| {
-            let Some(device) = device_of(node) else {
+            let Some(device) = fs::metadata(node).ok().map(|metadata| metadata.rdev()) else {
                 api::warn(format!("Render node {} not found, the page is copied through memory", node.display()));
                 return None;
             };

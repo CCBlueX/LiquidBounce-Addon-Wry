@@ -26,9 +26,6 @@ use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQ
     DQTYPE_THREAD_CURRENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Where the WebView2 runtime comes from, for players who don't have it.
-const RUNTIME_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
-
 /// What the capture thread and the render thread share of a browser.
 #[derive(Default)]
 struct Slot {
@@ -77,7 +74,8 @@ impl Engine {
     pub fn start(options: StartOptions) -> api::Result<Self> {
         let mut version = PWSTR::null();
         if unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.is_err() || version.is_null() {
-            return Err(format!("The WebView2 runtime is not installed, it can be downloaded from {RUNTIME_URL}"));
+            return Err("The WebView2 runtime is not installed, it can be downloaded from \
+                https://go.microsoft.com/fwlink/p/?LinkId=2124703".into());
         }
         api::info(format!("WebView2 runtime {}", take_pwstr(version)));
 

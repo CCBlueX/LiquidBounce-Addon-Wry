@@ -77,10 +77,6 @@ pub fn log(level: i32, message: impl Into<String>) {
     push_event(0, EventKind::Log, level, message, "");
 }
 
-pub fn debug(message: impl Into<String>) {
-    log(0, message);
-}
-
 pub fn info(message: impl Into<String>) {
     log(1, message);
 }

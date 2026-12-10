@@ -1,29 +1,43 @@
 //! SDL scancodes, which Minecraft reports, to the key codes of each platform's webview.
 
-#![allow(dead_code)]
-
 pub struct KeyInfo {
     pub scancode: i32,
     /// Linux input event code.
+    #[cfg(target_os = "linux")]
     pub evdev: u32,
     /// GDK keysym of the key without modifiers, for keys that don't type a character.
     pub keysym: u32,
     /// Windows virtual key code.
+    #[cfg(target_os = "windows")]
     pub vk: u32,
     /// DOM `KeyboardEvent.code`.
+    #[cfg(target_os = "windows")]
     pub code: &'static str,
     /// DOM `KeyboardEvent.key` for keys that don't type a character.
     pub key: &'static str,
     /// macOS virtual key code.
+    #[cfg(target_os = "macos")]
     pub mac: u16,
     /// What AppKit reports as the characters of keys that don't type one.
+    #[cfg(target_os = "macos")]
     pub mac_chars: u32,
 }
 
 macro_rules! keys {
     ($($scancode:expr => $evdev:expr, $keysym:expr, $vk:expr, $code:expr, $key:expr, $mac:expr, $mac_chars:expr;)*) => {
         const KEYS: &[KeyInfo] = &[$(KeyInfo {
-            scancode: $scancode, evdev: $evdev, keysym: $keysym, vk: $vk, code: $code, key: $key, mac: $mac,
+            scancode: $scancode,
+            #[cfg(target_os = "linux")]
+            evdev: $evdev,
+            keysym: $keysym,
+            #[cfg(target_os = "windows")]
+            vk: $vk,
+            #[cfg(target_os = "windows")]
+            code: $code,
+            key: $key,
+            #[cfg(target_os = "macos")]
+            mac: $mac,
+            #[cfg(target_os = "macos")]
             mac_chars: $mac_chars,
         }),*];
     };
@@ -150,6 +164,7 @@ pub fn by_keysym(keysym: u32) -> Option<&'static KeyInfo> {
 }
 
 /// Modifier keys, which only change the state of the other keys.
+#[cfg(not(target_os = "windows"))]
 pub fn is_modifier(scancode: i32) -> bool {
     (224..=231).contains(&scancode)
 }
