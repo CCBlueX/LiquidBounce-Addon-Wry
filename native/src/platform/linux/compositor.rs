@@ -1,9 +1,10 @@
 //! A Wayland compositor only this process talks to. GTK shows each browser's window on it, and every frame the
 //! window commits arrives here as a buffer: shared memory, or a dmabuf when the game's GPU can import it.
 
-use super::{DmaBufFrame, ShmFrame, Slots, TITLE_PREFIX};
+use super::{DmaBufFrame, Slots, TITLE_PREFIX};
 use crate::engine::{self, BrowserId, Error};
 use crate::event::{Event, EventKind, push};
+use crate::frame::Pixels;
 use crate::input::{MouseButton, Pointer};
 use log::{info, warn};
 use smithay::backend::allocator::{dmabuf::Dmabuf, Format, Fourcc, Modifier};
@@ -287,9 +288,7 @@ impl CompositorHandler for State {
                     replaced.buffer.release();
                 }
             }
-            if let Some(old) = slot.shm.take() {
-                slot.spare = Some(old.data);
-            }
+            slot.pixels.clear();
             return;
         }
 
@@ -303,17 +302,17 @@ impl CompositorHandler for State {
             let pixels = unsafe { std::slice::from_raw_parts(ptr.add(start), size) };
             let mut slots = slots.lock().unwrap();
             let Some(slot) = slots.get_mut(&browser) else { return };
-            let mut data_buffer = slot.spare.take().unwrap_or_default();
+            let mut data_buffer = slot.pixels.buffer();
             data_buffer.clear();
             data_buffer.extend_from_slice(pixels);
-            if let Some(old) = slot.shm.replace(ShmFrame {
+            slot.pixels.put(Pixels {
                 data: data_buffer,
                 width: data.width as u32,
                 height: data.height as u32,
                 stride: data.stride as u32,
-            }) {
-                slot.spare = Some(old.data);
-            }
+                // ARGB8888 in little endian, premultiplied
+                bgra: true,
+            });
             if let Some(old) = slot.dmabuf.take() {
                 old.buffer.release();
             }

@@ -3,6 +3,7 @@
 use super::{State, WINDOW_CLASS};
 use crate::engine::{self, BrowserId, BrowserOptions, Error};
 use crate::event::{Event, EventKind, push, push_event};
+use crate::frame::Pixels;
 use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::input::keys;
 use crate::page;
@@ -203,7 +204,7 @@ impl Targets {
         let row = self.width as usize * 4;
         let mut slots = self.slots.lock().unwrap();
         let Some(slot) = slots.get_mut(&self.id) else { return Ok(()) };
-        let mut pixels = slot.spare.take().unwrap_or_default();
+        let mut pixels = slot.pixels.buffer();
         pixels.resize(row * self.height as usize, 0);
         unsafe {
             self.context.CopySubresourceRegion(&staging, 0, 0, 0, 0, source, 0, Some(region));
@@ -217,9 +218,7 @@ impl Targets {
         }
         slot.width = self.width;
         slot.height = self.height;
-        if let Some(previous) = slot.pixels.replace(pixels) {
-            slot.spare = Some(previous);
-        }
+        slot.pixels.put(Pixels { data: pixels, width: self.width, height: self.height, stride: self.width * 4, bgra: true });
         Ok(())
     }
 

@@ -9,3 +9,56 @@ pub enum Frame {
     /// An IOSurface (BGRA), by its `IOSurfaceRef`.
     IoSurface { surface: i64, width: u32, height: u32, flipped: bool },
 }
+
+pub struct Pixels {
+    pub data: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub bgra: bool,
+}
+
+/// Only the newest frame waits for the game.
+#[derive(Default)]
+pub struct PixelSlot {
+    /// The newest frame the game didn't take yet.
+    newest: Option<Pixels>,
+    /// The frame the game took last, which it may still read.
+    front: Option<Pixels>,
+    spare: Option<Vec<u8>>,
+}
+
+impl PixelSlot {
+    pub fn buffer(&mut self) -> Vec<u8> {
+        self.spare.take().unwrap_or_default()
+    }
+
+    pub fn put(&mut self, pixels: Pixels) {
+        if let Some(previous) = self.newest.replace(pixels) {
+            self.spare = Some(previous.data);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        if let Some(previous) = self.newest.take() {
+            self.spare = Some(previous.data);
+        }
+    }
+
+    pub fn take(&mut self) -> Option<Frame> {
+        let pixels = self.newest.take()?;
+        if let Some(previous) = self.front.replace(pixels) {
+            self.spare.get_or_insert(previous.data);
+        }
+        let front = self.front.as_ref()?;
+        Some(Frame::Pixels {
+            data: front.data.as_ptr(),
+            len: front.data.len(),
+            width: front.width,
+            height: front.height,
+            stride: front.stride,
+            bgra: front.bgra,
+            flipped: false,
+        })
+    }
+}
