@@ -37,16 +37,19 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     override fun makeDependenciesAvailable(taskManager: TaskManager, whenAvailable: () -> Unit) {
         WebKitGtk.missingDependency?.let {
             ErrorHandler.fatal(
-                error = IllegalStateException(
-                    "Wry needs $it. Hold Shift while the client starts to choose another browser."
-                ),
+                error = IllegalStateException("Wry needs $it"),
+                quickFix = WryQuickFixes.WEBKITGTK_MISSING,
                 needToReport = false
             )
         }
         runCatching {
             WryNative.load(folder.resolve("natives"))
         }.onFailure {
-            ErrorHandler.fatal(error = it, additionalMessage = "Loading Wry")
+            ErrorHandler.fatal(
+                error = it,
+                quickFix = WryQuickFixes.LIBRARY_NOT_LOADED,
+                additionalMessage = "Loading Wry"
+            )
         }
         whenAvailable()
     }
@@ -71,7 +74,7 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
             }
         }.onFailure {
             // The client's startup task would drop it silently
-            ErrorHandler.fatal(error = it, additionalMessage = "Starting Wry")
+            ErrorHandler.fatal(error = it, quickFix = WryQuickFixes.of(it), additionalMessage = "Starting Wry")
         }
         isInitialized = true
         pollEvents()
