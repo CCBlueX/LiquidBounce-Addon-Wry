@@ -79,6 +79,12 @@ class WryGameTest : FabricClientGameTest {
         context.waitTicks(60)
         context.takeScreenshot("Reloaded")
 
+        context.input.pressKey(InputConstants.KEY_F12)
+        context.waitTicks(60)
+        check(context.computeOnClient<Boolean, RuntimeException> { ScreenManager.mainBrowser?.texture != null }) {
+            "The page is gone after F12 switched how its frames reach the game"
+        }
+
         context.client { client ->
             ThemeManager.basicMode = true
             client.gui.setScreen(TitleScreen())

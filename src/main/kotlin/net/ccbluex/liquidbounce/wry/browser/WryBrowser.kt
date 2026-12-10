@@ -19,6 +19,7 @@ import net.ccbluex.liquidbounce.integration.backend.input.InputListener
 import net.ccbluex.liquidbounce.utils.client.mc
 import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
 import net.ccbluex.liquidbounce.wry.frame.Frame
+import net.ccbluex.liquidbounce.wry.frame.GpuFrames
 import net.ccbluex.liquidbounce.wry.natives.WryEvent
 import net.ccbluex.liquidbounce.wry.natives.WryNative
 import net.minecraft.client.gui.render.TextureSetup
@@ -187,7 +188,7 @@ internal class WryBrowser(
             is Frame.Pixels -> upload(frame)
             is Frame.Buffer -> {
                 val importer = backend.gpuImporter ?: return
-                val texture = importer.texture(frame) ?: return backend.useMemoryFrames()
+                val texture = importer.texture(frame) ?: return GpuFrames.fail()
                 shownBuffer = frame.id
                 shown = BrowserTexture(
                     TextureSetup.singleTexture(texture, sampler), viewport.width, viewport.height, importer.bgra

@@ -4,6 +4,7 @@ import net.ccbluex.liquidbounce.features.addon.LiquidBounceAddon
 import net.ccbluex.liquidbounce.integration.backend.BrowserBackendProvider
 import net.ccbluex.liquidbounce.wry.backend.WebKitGtk
 import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
+import net.ccbluex.liquidbounce.wry.frame.GpuFrames
 import net.ccbluex.liquidbounce.wry.natives.WryNative
 import org.apache.logging.log4j.LogManager
 
@@ -33,6 +34,7 @@ public class WryAddon : LiquidBounceAddon() {
                 create = ::WryBrowserBackend
             )
         )
+        GpuFrames
     }
 
 }

@@ -33,8 +33,10 @@ flowchart LR
 - Windows: Wry builds the WebView2 on a composition controller. That needs the fork pinned in `native/Cargo.toml`
   (`with_composition_visual_target`); a Wry update means rebasing that one commit.
 - Frames stay on the GPU while the game renders with OpenGL (dmabuf, shared D3D11 texture, IOSurface) and are imported
-  by `frame/*Importer.kt`. Otherwise, or with `LB_BROWSER_DISABLE_ACCELERATION=true`, they are pixels in memory. A
-  failed import switches to pixels (`useMemoryFrames`); the Linux engine cannot switch while it runs.
+  by `frame/*Importer.kt`. Otherwise they are pixels in memory, also when the `GpuFrames` setting is off
+  (`frame/GpuFrames.kt`: Auto leaves out GPUs it is known to fail on, F12 outside a world switches it) or with
+  `LB_BROWSER_DISABLE_ACCELERATION=true`. A failed import switches to pixels (`useMemoryFrames`); the Linux engine
+  cannot switch while it runs, there the setting applies from the next start.
 - `WryNative.java` and `java.rs` are one contract: the same package and names, `EVENT_*` and `FRAME_*` equal to
   `EventKind` and the frame kinds, and the frame layout, which only `Frame.take` reads.
 - `native/` is also the Gradle project of the binding. Its jar holds `WryNative`, `WryEvent` and the libraries, is

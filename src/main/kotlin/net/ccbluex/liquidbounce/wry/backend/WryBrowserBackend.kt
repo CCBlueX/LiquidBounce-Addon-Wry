@@ -7,16 +7,13 @@ import net.ccbluex.liquidbounce.integration.backend.browser.BrowserSettings
 import net.ccbluex.liquidbounce.integration.backend.browser.BrowserViewport
 import net.ccbluex.liquidbounce.integration.backend.input.InputAcceptor
 import net.ccbluex.liquidbounce.integration.task.TaskManager
-import net.ccbluex.liquidbounce.utils.client.env
 import net.ccbluex.liquidbounce.utils.client.error.ErrorHandler
 import net.ccbluex.liquidbounce.utils.kotlin.sortedInsert
 import net.ccbluex.liquidbounce.wry.browser.WryBrowser
 import net.ccbluex.liquidbounce.wry.frame.FrameImporter
+import net.ccbluex.liquidbounce.wry.frame.GpuFrames
 import net.ccbluex.liquidbounce.wry.natives.WryNative
 import org.apache.logging.log4j.LogManager
-
-private val isBrowserAccelerationDisabled = env("LB_BROWSER_DISABLE_ACCELERATION",
-    "net.ccbluex.liquidbounce.browser.disableAcceleration")?.toBoolean() ?: false
 
 /**
  * Shows the client's pages in the web view of the system: WebView2 on Windows, WKWebView on macOS and WebKitGTK on
@@ -59,7 +56,7 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
             return
         }
 
-        val importer = if (isBrowserAccelerationDisabled) null else FrameImporter.create()
+        val importer = if (GpuFrames.isWanted) FrameImporter.create() else null
         gpuImporter = importer
         runCatching {
             if (!WryNative.isStarted()) {
@@ -119,16 +116,17 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
         }
     }
 
-    internal fun useMemoryFrames() {
-        val importer = gpuImporter ?: return
+    internal fun useMemoryFrames(): Boolean {
+        val importer = gpuImporter ?: return true
+        if (!WryNative.useMemoryFrames()) {
+            return false
+        }
+
         gpuImporter = null
         browsers.forEach(WryBrowser::dropGpuFrame)
         importer.close()
-        if (WryNative.useMemoryFrames()) {
-            logger.warn("Pages reach the game through memory from now on")
-        } else {
-            logger.error("Pages can't be shown, start the game with LB_BROWSER_DISABLE_ACCELERATION=true")
-        }
+        logger.warn("Pages reach the game through memory from now on")
+        return true
     }
 
     private fun pollEvents() {
