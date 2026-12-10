@@ -8,14 +8,16 @@ use crate::input::{keys, Key, Pointer, Stroke, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_S
 use crate::page;
 use log::warn;
 use gtk::cairo::Operator;
-use gtk::gdk::ffi::{GDK_KEY_PRESS, GDK_KEY_RELEASE};
+use gtk::gdk::ffi::{GdkFrameTimings, GDK_KEY_PRESS, GDK_KEY_RELEASE};
 use gtk::glib;
+use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 use gtk::Settings;
 use smithay::reexports::calloop::channel::Sender;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ffi::CString;
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::mem::transmute_copy;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -213,12 +215,48 @@ impl State {
         };
         let webview = page::configure(builder, id, options).build_gtk(&container)?;
         connect(id, &webview.webview());
+        render_at_display_rate(&webview.webview());
         window.show_all();
+        paint_at_display_rate(&window);
+
         let browser = Browser { id, window, webview, compositor: self.compositor.clone() };
         browser.zoom(options.zoom);
         browser.navigate(&options.url);
         self.browsers.insert(id, browser);
         Ok(())
+    }
+}
+
+fn render_at_display_rate(view: &webkit2gtk::WebView) {
+
+    let library = unsafe { libc::dlopen(c"libwebkit2gtk-4.1.so.0".as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD) };
+    if library.is_null() {
+        return;
+    }
+    let symbols = [c"webkit_settings_get_all_features", c"webkit_feature_list_get_length", c"webkit_feature_list_get",
+        c"webkit_feature_get_identifier", c"webkit_settings_set_feature_enabled", c"webkit_feature_list_unref"]
+        .map(|name| unsafe { libc::dlsym(library, name.as_ptr()) });
+    let Some(settings) = webkit2gtk::WebViewExt::settings(view) else { return };
+    if symbols.iter().any(|symbol| symbol.is_null()) {
+        return;
+    }
+    unsafe {
+        let all_features: extern "C" fn() -> *mut c_void = transmute_copy(&symbols[0]);
+        let length: extern "C" fn(*mut c_void) -> usize = transmute_copy(&symbols[1]);
+        let get: extern "C" fn(*mut c_void, usize) -> *mut c_void = transmute_copy(&symbols[2]);
+        let identifier: extern "C" fn(*mut c_void) -> *const c_char = transmute_copy(&symbols[3]);
+        let set_enabled: extern "C" fn(*mut c_void, *mut c_void, c_int) = transmute_copy(&symbols[4]);
+        let unref: extern "C" fn(*mut c_void) = transmute_copy(&symbols[5]);
+
+        let features = all_features();
+        let settings: *mut webkit2gtk::ffi::WebKitSettings = settings.to_glib_none().0;
+        for index in 0..length(features) {
+            let feature = get(features, index);
+            if CStr::from_ptr(identifier(feature)) == c"PreferPageRenderingUpdatesNear60FPS" {
+                set_enabled(settings as *mut c_void, feature, 0);
+            }
+        }
+        unref(features);
     }
 }
 
@@ -290,7 +328,6 @@ fn send_key(browser: &Browser, key: &Key) {
     let Some(window) = browser.window.window() else { return };
 
     unsafe {
-        use glib::translate::ToGlibPtr;
         let event = gtk::gdk::ffi::gdk_event_new(if key.pressed { GDK_KEY_PRESS } else { GDK_KEY_RELEASE });
         let key_event = &mut (*event).key;
         key_event.window = glib::gobject_ffi::g_object_ref(window.as_ptr() as *mut _) as *mut _;
@@ -309,4 +346,33 @@ fn send_key(browser: &Browser, key: &Key) {
         gtk::ffi::gtk_main_do_event(event);
         gtk::gdk::ffi::gdk_event_free(event);
     }
+}
+
+#[repr(C)]
+struct Timings {
+    ref_count: u32,
+    frame_counter: i64,
+    cookie: u64,
+    frame_time: i64,
+    smoothed_frame_time: i64,
+    drawn_time: i64,
+    presentation_time: i64,
+    refresh_interval: i64,
+}
+
+fn paint_at_display_rate(window: &gtk::Window) {
+    let Some(surface) = window.window() else { return };
+    let Some(clock) = surface.frame_clock() else { return };
+    let Some(monitor) = window.display().monitor_at_window(&surface) else { return };
+    let rate = monitor.refresh_rate();
+    if rate <= 0 {
+        return;
+    }
+    let interval = 1_000_000_000 / i64::from(rate);
+    clock.connect_after_paint(move |clock| {
+        if let Some(timings) = clock.current_timings() {
+            let timings: *mut GdkFrameTimings = timings.to_glib_none().0;
+            unsafe { (*timings.cast::<Timings>()).refresh_interval = interval };
+        }
+    });
 }

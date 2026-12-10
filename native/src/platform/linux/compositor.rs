@@ -1,7 +1,7 @@
 //! A Wayland compositor only this process talks to. GTK shows each browser's window on it, and every frame the
 //! window commits arrives here as a buffer: shared memory, or a dmabuf when the game's GPU can import it.
 
-use super::{DmaBufFrame, Slots, TITLE_PREFIX};
+use super::{DmaBufFrame, Slots, OUTPUT_SIZE_MM, TITLE_PREFIX};
 use crate::engine::{self, BrowserId, Error};
 use crate::event::{Event, EventKind, push};
 use crate::frame::Pixels;
@@ -53,13 +53,14 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn start(socket: &Path, slots: Slots, render_node: Option<&Path>, formats: Vec<(u32, u64)>) -> engine::Result<Self> {
+    pub fn start(socket: &Path, slots: Slots, render_node: Option<&Path>, formats: Vec<(u32, u64)>, refresh_rate: u32)
+        -> engine::Result<Self> {
         let socket = socket.to_path_buf();
         let render_node = render_node.map(Path::to_path_buf);
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("wry-compositor".into())
-            .spawn(move || run(socket, slots, render_node, formats, ready_tx))?;
+            .spawn(move || run(socket, slots, render_node, formats, refresh_rate, ready_tx))?;
         let (commands, stop) = ready_rx.recv_timeout(Duration::from_secs(10))
             .map_err(|_| Error::StartTimeout("The compositor"))??;
         Ok(Self { commands, stop, thread: Some(thread) })
@@ -111,6 +112,7 @@ struct State {
     buffer_ids: HashMap<ObjectId, u64>,
     next_buffer_id: u64,
     started: Instant,
+    output: Output,
 }
 
 impl State {
@@ -261,6 +263,7 @@ impl CompositorHandler for State {
                 if let Some(browser) = title.and_then(|t| t.strip_prefix(TITLE_PREFIX)?.parse::<BrowserId>().ok()) {
                     self.toplevels.insert(browser, toplevel.clone());
                     self.configure(browser);
+                    self.output.enter(surface);
                 }
                 if !toplevel.is_initial_configure_sent() {
                     toplevel.send_configure();
@@ -410,7 +413,8 @@ fn failed(error: impl error::Error + Send + Sync + 'static) -> Error {
     Error::Compositor(Box::new(error))
 }
 
-fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec<(u32, u64)>, ready: mpsc::Sender<Ready>) {
+fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec<(u32, u64)>, refresh_rate: u32,
+    ready: mpsc::Sender<Ready>) {
     let setup = || -> engine::Result<(EventLoop<'static, State>, State)> {
         let event_loop: EventLoop<State> = EventLoop::try_new().map_err(failed)?;
         let display: Display<State> = Display::new().map_err(failed)?;
@@ -440,14 +444,14 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
         seat.add_keyboard(XkbConfig::default(), 400, 30).map_err(failed)?;
         seat.add_pointer();
 
-        let output = Output::new("liquidbounce".into(), PhysicalProperties {
-            size: (0, 0).into(),
+        let output = Output::new("Virtual-1".into(), PhysicalProperties {
+            size: OUTPUT_SIZE_MM.into(),
             subpixel: Subpixel::Unknown,
             make: "LiquidBounce".into(),
             model: "Wry".into(),
         });
         output.create_global::<State>(&dh);
-        let mode = smithay::output::Mode { size: (1920, 1080).into(), refresh: 60_000 };
+        let mode = smithay::output::Mode { size: (1920, 1080).into(), refresh: refresh_rate as i32 * 1000 };
         output.change_current_state(Some(mode), Some(Transform::Normal), None, Some((0, 0).into()));
         output.set_preferred(mode);
 
@@ -470,6 +474,7 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
             buffer_ids: HashMap::new(),
             next_buffer_id: 0,
             started: Instant::now(),
+            output: output.clone(),
         };
 
         std::fs::remove_file(&socket).ok();

@@ -117,7 +117,8 @@ public final class WryNative {
     /**
      * @param formats pairs of DRM fourcc and modifier the game can import as dmabufs, empty for any
      */
-    public static native void start(String dataDir, boolean gpuFrames, @Nullable String renderNode, long[] formats);
+    public static native void start(String dataDir, boolean gpuFrames, @Nullable String renderNode, long[] formats,
+        int refreshRate);
 
     public static native void stop();
 

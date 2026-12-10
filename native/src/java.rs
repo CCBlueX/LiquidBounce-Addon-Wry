@@ -53,7 +53,7 @@ fn string(env: &mut JNIEnv, value: &JString) -> engine::Result<String> {
 
 #[no_mangle]
 pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_start(mut env: JNIEnv, _: JClass, data_dir: JString,
-    gpu_frames: jboolean, render_node: JString, formats: JLongArray) {
+    gpu_frames: jboolean, render_node: JString, formats: JLongArray, refresh_rate: jint) {
     guard(&mut env, |env| {
         let mut shared = engine();
         if shared.0.is_some() {
@@ -66,7 +66,8 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_start
         let mut pairs = vec![0i64; length];
         env.get_long_array_region(&formats, 0, &mut pairs)?;
         let formats = pairs.as_chunks::<2>().0.iter().map(|&[code, modifier]| (code as u32, modifier as u64)).collect();
-        shared.0 = Some(Engine::start(StartOptions { data_dir, gpu_frames: gpu_frames != 0, render_node, formats })?);
+        shared.0 = Some(Engine::start(StartOptions { data_dir, gpu_frames: gpu_frames != 0, render_node, formats,
+            refresh_rate: refresh_rate.max(1) as u32 })?);
         Ok(())
     })
 }
