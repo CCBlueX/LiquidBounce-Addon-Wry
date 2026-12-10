@@ -1,5 +1,5 @@
-use super::{push, Event, EventKind};
-use log::{set_logger, set_max_level, Level, LevelFilter, Log, Metadata, Record};
+use super::{push, Event, EventKind, Level};
+use log::{set_logger, set_max_level, LevelFilter, Log, Metadata, Record};
 
 struct Queue;
 
@@ -12,13 +12,13 @@ impl Log for Queue {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let code = match record.level() {
-            Level::Error => 3,
-            Level::Warn => 2,
-            Level::Info => 1,
-            Level::Debug | Level::Trace => 0,
+        let level = match record.level() {
+            log::Level::Error => Level::Error,
+            log::Level::Warn => Level::Warn,
+            log::Level::Info => Level::Info,
+            log::Level::Debug | log::Level::Trace => Level::Debug,
         };
-        push(Event { browser: 0, kind: EventKind::Log, code, value: 0, text: record.args().to_string(),
+        push(Event { browser: 0, kind: EventKind::Log, code: level as i32, value: 0, text: record.args().to_string(),
             detail: String::new() });
     }
 

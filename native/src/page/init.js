@@ -4,9 +4,7 @@
 
     const post = (message) => {
         try {
-            const text = JSON.stringify(message);
-            if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(text);
-            else if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(text);
+            window.ipc.postMessage(JSON.stringify(message));
         } catch (_) {}
     };
     const format = (values) => values.map((value) => {
@@ -18,14 +16,15 @@
     for (const level of ['debug', 'log', 'info', 'warn', 'error']) {
         const original = console[level];
         console[level] = function (...values) {
-            post({ t: 'console', l: level, m: format(values) });
+            post({ type: 'console', level, text: format(values) });
             return original.apply(this, values);
         };
     }
     addEventListener('error', (event) =>
-        post({ t: 'console', l: 'error', m: `${event.message} (${event.filename}:${event.lineno}:${event.colno})` }));
+        post({ type: 'console', level: 'error',
+            text: `${event.message} (${event.filename}:${event.lineno}:${event.colno})` }));
     addEventListener('unhandledrejection', (event) =>
-        post({ t: 'console', l: 'error', m: 'Unhandled rejection: ' + format([event.reason]) }));
+        post({ type: 'console', level: 'error', text: 'Unhandled rejection: ' + format([event.reason]) }));
 
     const cursorOf = (element) => {
         if (!(element instanceof Element)) return 'default';
@@ -43,7 +42,7 @@
         const next = cursorOf(event.target);
         if (next !== cursor) {
             cursor = next;
-            post({ t: 'cursor', c: cursor });
+            post({ type: 'cursor', cursor });
         }
     }, { capture: true, passive: true });
 })();
