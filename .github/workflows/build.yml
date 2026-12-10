@@ -60,6 +60,10 @@ jobs:
         with:
           workspaces: native
           key: ${{ matrix.platform }}
+      - name: Lint
+        run: cargo clippy --locked --all-targets ${TARGET:+--target "$TARGET"} -- -D warnings
+        env:
+          TARGET: ${{ matrix.target }}
       - name: Build
         run: cargo build --release --locked ${TARGET:+--target "$TARGET"}
         env:

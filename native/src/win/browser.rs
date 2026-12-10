@@ -106,13 +106,13 @@ impl Targets {
         let (width, height) = (width.min(self.width), height.min(self.height));
         let region = D3D11_BOX { left: 0, top: 0, front: 0, right: width, bottom: height, back: 1 };
         if self.gpu_frames {
-            self.to_shared(source, &region)
+            self.copy_to_shared(source, &region)
         } else {
-            self.to_memory(source, &region)
+            self.copy_to_memory(source, &region)
         }
     }
 
-    fn to_shared(&mut self, source: &ID3D11Texture2D, region: &D3D11_BOX) -> windows::core::Result<()> {
+    fn copy_to_shared(&mut self, source: &ID3D11Texture2D, region: &D3D11_BOX) -> windows::core::Result<()> {
         if self.ring.is_empty() {
             for _ in 0..3 {
                 let mut texture = None;
@@ -170,7 +170,7 @@ impl Targets {
         Ok(())
     }
 
-    fn to_memory(&mut self, source: &ID3D11Texture2D, region: &D3D11_BOX) -> windows::core::Result<()> {
+    fn copy_to_memory(&mut self, source: &ID3D11Texture2D, region: &D3D11_BOX) -> windows::core::Result<()> {
         let staging = match &self.staging {
             Some(staging) => staging.clone(),
             None => {
