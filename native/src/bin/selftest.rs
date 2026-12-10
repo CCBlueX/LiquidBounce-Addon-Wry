@@ -1,6 +1,6 @@
 //! Drives the engine the way the game does and checks what comes back: `selftest [out dir]`.
 
-use liquidbounce_wry::engine::{BrowserId, BrowserOptions, StartOptions};
+use liquidbounce_wry::engine::{Browser, BrowserId, BrowserOptions, Engine as _, StartOptions};
 use liquidbounce_wry::event::{install_logger, take_events, Event, EventKind};
 use liquidbounce_wry::frame::Frame;
 use liquidbounce_wry::input::{Key, MouseButton, Pointer, MOD_CTRL, MOD_GUI};
@@ -173,7 +173,7 @@ impl Test {
     }
 
     fn input(&mut self, browser: BrowserId, pointer: Pointer, x: f64, y: f64) {
-        self.engine.pointer(browser, x, y, pointer);
+        self.engine.with_browser(browser, move |browser| browser.pointer(x, y, pointer));
         let until = Instant::now() + Duration::from_millis(50);
         while Instant::now() < until {
             self.pump();
@@ -182,7 +182,8 @@ impl Test {
 
     fn key(&mut self, browser: BrowserId, keycode: i32, scancode: i32, modifiers: i32) {
         for pressed in [true, false] {
-            self.engine.key(browser, Key { pressed, keycode, scancode, modifiers });
+            self.engine.with_browser(browser, move |browser|
+                browser.key(&Key { pressed, keycode, scancode, modifiers }));
         }
     }
 }
@@ -329,7 +330,8 @@ fn main() {
     let mut test = Test { engine, events: Vec::new(), failures: Vec::new(), out, frames: 0 };
 
     let (width, height) = (800, 600);
-    let browser = test.engine.create_browser(BrowserOptions {
+    let browser = 1;
+    test.engine.open(browser, BrowserOptions {
         url: format!("{base}/"), width, height, zoom: 1.0, incognito: false, fps: 60,
     }).unwrap();
     if let Some(loaded) = test.wait_for("page loaded", Duration::from_secs(30), |e| e.kind == EventKind::Loaded) {
@@ -369,9 +371,9 @@ fn main() {
     test.input(browser, Pointer::Button(MouseButton::Left, true), 100.0, 320.0);
     test.input(browser, Pointer::Button(MouseButton::Left, false), 100.0, 320.0);
     test.console("mousedown:0:100:320");
-    test.engine.focus(browser);
+    test.engine.with_browser(browser, |browser| browser.focus());
 
-    test.engine.text(browser, "héllo wörld".into());
+    test.engine.with_browser(browser, |browser| browser.text("héllo wörld"));
     test.console("input:héllo wörld");
     // Backspace, then Ctrl+A and a replacement
     test.key(browser, 8, 42, 0);
@@ -381,13 +383,13 @@ fn main() {
     let (select_all, name) = if cfg!(target_os = "macos") { (MOD_GUI & 0x400, "meta") } else { (MOD_CTRL & 0x40, "ctrl") };
     test.key(browser, 'a' as i32, 4, select_all);
     test.console(&format!("keydown:a:KeyA:{name}"));
-    test.engine.text(browser, "x".into());
+    test.engine.with_browser(browser, |browser| browser.text("x"));
     test.console("input:x");
     test.key(browser, 0x4000_0050, 80, 0);
     test.console("keydown:ArrowLeft:ArrowLeft:");
     // A numpad digit comes as a key and as text, and must only be typed once
     test.key(browser, 0x4000_0059, 89, 0);
-    test.engine.text(browser, "1".into());
+    test.engine.with_browser(browser, |browser| browser.text("1"));
     test.console("input:1x");
 
     test.input(browser, Pointer::Scroll(1.0), 400.0, 300.0);
@@ -399,7 +401,10 @@ fn main() {
     test.console("mousedown:2:200:200");
 
     // Half the texture at half the zoom keeps the layout, once a frame painted at the new zoom arrives
-    test.engine.resize(browser, 400, 300, 0.5);
+    test.engine.with_browser(browser, |browser| {
+        browser.resize(400, 300);
+        browser.zoom(0.5);
+    });
     test.console("resize 800x600");
     let zoomed = |image: &Image| pixel(image, 20, 20) == [0, 0, 255, 255] && pixel(image, 40, 40)[3] == 0;
     if let Some(image) = test.frame_where(browser, 400, 300, zoomed) {
@@ -409,23 +414,28 @@ fn main() {
         let outside = pixel(&image, 40, 40);
         test.check(outside[3] == 0, format!("marker ends at 32 px: {outside:?}"));
     }
-    test.engine.resize(browser, width, height, 1.0);
+    test.engine.with_browser(browser, move |browser| {
+        browser.resize(width, height);
+        browser.zoom(1.0);
+    });
 
-    test.engine.navigate(browser, format!("{base}/missing"));
+    let missing = format!("{base}/missing");
+    test.engine.with_browser(browser, move |browser| browser.navigate(&missing));
     if let Some(loaded) = test.wait_for("missing page loaded", Duration::from_secs(10), |e| e.kind == EventKind::Loaded) {
         test.check(loaded.code == 404, format!("HTTP status of the missing page {}", loaded.code));
     }
-    test.engine.go_back(browser);
+    test.engine.with_browser(browser, |browser| browser.go_back());
     let home = format!("{base}/");
     test.wait_for("back to the first page", Duration::from_secs(10), move |e| e.kind == EventKind::Url && e.text == home);
     test.wait_for("first page loaded again", Duration::from_secs(10), |e| e.kind == EventKind::Loaded);
     test.events.clear();
-    test.engine.reload(browser, true);
+    test.engine.with_browser(browser, |browser| browser.reload(true));
     test.wait_for("reloading", Duration::from_secs(10), |e| e.kind == EventKind::Loading);
     test.wait_for("reloaded", Duration::from_secs(10), |e| e.kind == EventKind::Loaded);
 
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    test.engine.navigate(browser, format!("http://{closed}/"));
+    let unreachable = format!("http://{closed}/");
+    test.engine.with_browser(browser, move |browser| browser.navigate(&unreachable));
     test.wait_for("unreachable page fails", Duration::from_secs(10), |e| e.kind == EventKind::Failed);
     let until = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until {
@@ -434,17 +444,19 @@ fn main() {
     let loaded = test.events.iter().any(|e| e.kind == EventKind::Loaded);
     test.check(!loaded, "a failed page stays failed");
 
-    let incognito = test.engine.create_browser(BrowserOptions {
+    let incognito = 2;
+    test.engine.open(incognito, BrowserOptions {
         url: format!("{base}/"), width: 320, height: 240, zoom: 1.0, incognito: true, fps: 30,
     }).unwrap();
     test.wait_for("incognito page loaded", Duration::from_secs(20),
         move |e| e.kind == EventKind::Loaded && e.browser == incognito);
     test.frame(incognito, 320, 240);
-    test.engine.close_browser(incognito);
+    test.engine.close(incognito);
 
     if gpu_frames && cfg!(not(target_os = "linux")) {
         test.engine.use_memory_frames();
-        test.engine.navigate(browser, format!("{base}/"));
+        let home = format!("{base}/");
+        test.engine.with_browser(browser, move |browser| browser.navigate(&home));
         let started = Instant::now();
         let mut in_memory = false;
         while !in_memory && started.elapsed() < Duration::from_secs(10) {
@@ -453,7 +465,7 @@ fn main() {
         }
         test.check(in_memory, "frames come through memory once the game can't import them");
     }
-    test.engine.close_browser(browser);
+    test.engine.close(browser);
 
     let started = Instant::now();
     test.engine.stop();

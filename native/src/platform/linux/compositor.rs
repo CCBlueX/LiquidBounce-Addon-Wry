@@ -69,6 +69,10 @@ impl Compositor {
         self.commands.send(command).ok();
     }
 
+    pub fn sender(&self) -> channel::Sender<Command> {
+        self.commands.clone()
+    }
+
     pub fn stop(&mut self) {
         self.stop.stop();
         self.stop.wakeup();

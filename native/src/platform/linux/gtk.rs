@@ -1,15 +1,17 @@
 //! The GTK thread. Each browser is an undecorated window on the private compositor with a Wry webview in it.
 
+use super::compositor::Command;
 use super::TITLE_PREFIX;
-use crate::engine::{self, BrowserId, BrowserOptions, Error};
-use crate::event::{EventKind, push_event};
-use crate::input::{keys, Key, Stroke, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
+use crate::engine::{self, Browser as _, BrowserId, BrowserOptions, Error};
+use crate::event::{push_event, EventKind};
+use crate::input::{keys, Key, Pointer, Stroke, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::page;
 use log::warn;
 use gtk::cairo::Operator;
 use gtk::gdk::ffi::{GDK_KEY_PRESS, GDK_KEY_RELEASE};
 use gtk::glib;
 use gtk::prelude::*;
+use smithay::reexports::calloop::channel::Sender;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -18,15 +20,57 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 use webkit2gtk::{LoadEvent, NetworkError, URIResponseExt, WebResourceExt, WebViewExt as _};
-use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
+use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-struct Browser {
+pub struct Browser {
+    id: BrowserId,
     window: gtk::Window,
-    webview: wry::WebView,
+    webview: WebView,
+    compositor: Sender<Command>,
+}
+
+impl engine::Browser for Browser {
+    fn webview(&self) -> &WebView {
+        &self.webview
+    }
+
+    fn reload_from_origin(&self) {
+        self.webview.webview().reload_bypass_cache();
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        self.compositor.send(Command::Size { browser: self.id, width, height }).ok();
+        self.window.resize(width as i32, height as i32);
+    }
+
+    fn set_fps(&mut self, fps: u32) {
+        self.compositor.send(Command::Fps { browser: self.id, fps }).ok();
+    }
+
+    fn pointer(&mut self, x: f64, y: f64, pointer: Pointer) {
+        self.compositor.send(Command::Pointer { browser: self.id, x, y, pointer }).ok();
+    }
+
+    fn focus(&self) {
+        self.compositor.send(Command::Focus(self.id)).ok();
+        let view = self.webview.webview();
+        if !view.has_focus() {
+            view.grab_focus();
+        }
+    }
+
+    fn key(&self, key: &Key) {
+        send_key(self, key);
+    }
+
+    fn text(&self, text: &str) {
+        self.webview.webview().execute_editing_command_with_argument("InsertText", text);
+    }
 }
 
 struct State {
-    context: wry::WebContext,
+    context: WebContext,
+    compositor: Sender<Command>,
     browsers: HashMap<BrowserId, Browser>,
 }
 
@@ -39,13 +83,13 @@ pub struct Gtk {
 }
 
 impl Gtk {
-    pub fn start(socket: &Path, data_dir: PathBuf) -> engine::Result<Self> {
+    pub fn start(socket: &Path, data_dir: PathBuf, compositor: Sender<Command>) -> engine::Result<Self> {
         let socket = socket.to_path_buf();
         let (ready_tx, ready_rx) = mpsc::channel();
         let (stopped_tx, stopped) = mpsc::channel();
         std::thread::Builder::new()
             .name("wry-gtk".into())
-            .spawn(move || run(socket, data_dir, ready_tx, stopped_tx))?;
+            .spawn(move || run(socket, data_dir, compositor, ready_tx, stopped_tx))?;
         ready_rx.recv_timeout(Duration::from_secs(20)).map_err(|_| Error::StartTimeout("GTK"))??;
         Ok(Self { stopped })
     }
@@ -61,9 +105,9 @@ impl Gtk {
         });
     }
 
-    pub fn create(&self, id: BrowserId, options: BrowserOptions) {
+    pub fn open(&self, id: BrowserId, options: BrowserOptions) {
         Self::run(move |state| {
-            if let Err(error) = state.create(id, &options) {
+            if let Err(error) = state.open(id, &options) {
                 push_event(id, EventKind::Failed, -1, options.url, error.to_string());
             }
         });
@@ -78,62 +122,11 @@ impl Gtk {
         });
     }
 
-    fn with_browser(id: BrowserId, task: impl FnOnce(&Browser) + Send + 'static) {
+    pub fn with_browser(&self, id: BrowserId, task: impl FnOnce(&mut Browser) + Send + 'static) {
         Self::run(move |state| {
-            if let Some(browser) = state.browsers.get(&id) {
+            if let Some(browser) = state.browsers.get_mut(&id) {
                 task(browser);
             }
-        });
-    }
-
-    pub fn navigate(&self, id: BrowserId, url: String) {
-        Self::with_browser(id, move |browser| {
-            browser.webview.load_url(&url).ok();
-        });
-    }
-
-    pub fn reload(&self, id: BrowserId, ignore_cache: bool) {
-        Self::with_browser(id, move |browser| {
-            let view = browser.webview.webview();
-            if ignore_cache {
-                view.reload_bypass_cache();
-            } else {
-                view.reload();
-            }
-        });
-    }
-
-    pub fn go_back(&self, id: BrowserId) {
-        Self::with_browser(id, |browser| browser.webview.webview().go_back());
-    }
-
-    pub fn go_forward(&self, id: BrowserId) {
-        Self::with_browser(id, |browser| browser.webview.webview().go_forward());
-    }
-
-    pub fn resize(&self, id: BrowserId, width: u32, height: u32, zoom: f64) {
-        Self::with_browser(id, move |browser| {
-            browser.window.resize(width as i32, height as i32);
-            browser.webview.zoom(zoom).ok();
-        });
-    }
-
-    pub fn focus(&self, id: BrowserId) {
-        Self::with_browser(id, |browser| {
-            let view = browser.webview.webview();
-            if !view.has_focus() {
-                view.grab_focus();
-            }
-        });
-    }
-
-    pub fn key(&self, id: BrowserId, key: Key) {
-        Self::with_browser(id, move |browser| send_key(browser, &key));
-    }
-
-    pub fn text(&self, id: BrowserId, text: String) {
-        Self::with_browser(id, move |browser| {
-            browser.webview.webview().execute_editing_command_with_argument("InsertText", &text);
         });
     }
 
@@ -151,7 +144,8 @@ impl Gtk {
     }
 }
 
-fn run(socket: PathBuf, data_dir: PathBuf, ready: mpsc::Sender<engine::Result<()>>, stopped: mpsc::Sender<()>) {
+fn run(socket: PathBuf, data_dir: PathBuf, compositor: Sender<Command>, ready: mpsc::Sender<engine::Result<()>>,
+    stopped: mpsc::Sender<()>) {
     // GTK only talks to the private compositor, whatever display the game uses
     gtk::gdk::set_allowed_backends("wayland");
     let args = ["liquidbounce", "--display", &socket.to_string_lossy()].map(|arg| CString::new(arg).unwrap());
@@ -169,7 +163,11 @@ fn run(socket: PathBuf, data_dir: PathBuf, ready: mpsc::Sender<engine::Result<()
     unsafe { gtk::set_initialized() };
 
     STATE.with(|state| {
-        *state.borrow_mut() = Some(State { context: wry::WebContext::new(Some(data_dir)), browsers: HashMap::new() });
+        *state.borrow_mut() = Some(State {
+            context: WebContext::new(Some(data_dir)),
+            compositor,
+            browsers: HashMap::new(),
+        });
     });
     ready.send(Ok(())).ok();
     gtk::main();
@@ -182,7 +180,10 @@ fn run(socket: PathBuf, data_dir: PathBuf, ready: mpsc::Sender<engine::Result<()
 }
 
 impl State {
-    fn create(&mut self, id: BrowserId, options: &BrowserOptions) -> engine::Result<()> {
+    fn open(&mut self, id: BrowserId, options: &BrowserOptions) -> engine::Result<()> {
+        self.compositor.send(Command::Size { browser: id, width: options.width, height: options.height }).ok();
+        self.compositor.send(Command::Fps { browser: id, fps: options.fps }).ok();
+
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_title(&format!("{TITLE_PREFIX}{id}"));
         window.set_decorated(false);
@@ -202,22 +203,17 @@ impl State {
         window.add(&container);
 
         let builder = if options.incognito {
-            wry::WebViewBuilder::new().with_incognito(true)
+            WebViewBuilder::new()
         } else {
-            wry::WebViewBuilder::new_with_web_context(&mut self.context)
+            WebViewBuilder::new_with_web_context(&mut self.context)
         };
-        let webview = builder
-            .with_url(&options.url)
-            .with_transparent(true)
-            .with_hotkeys_zoom(false)
-            .with_initialization_script(page::INIT_SCRIPT)
-            .with_ipc_handler(move |request| page::dispatch(id, request.body()))
-            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .build_gtk(&container)?;
-        webview.zoom(options.zoom).ok();
+        let webview = page::configure(builder, id, options).build_gtk(&container)?;
         connect(id, &webview.webview());
         window.show_all();
-        self.browsers.insert(id, Browser { window, webview });
+        let browser = Browser { id, window, webview, compositor: self.compositor.clone() };
+        browser.zoom(options.zoom);
+        browser.navigate(&options.url);
+        self.browsers.insert(id, browser);
         Ok(())
     }
 }

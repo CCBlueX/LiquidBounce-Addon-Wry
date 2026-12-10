@@ -2,8 +2,11 @@
 
 mod error;
 
+use crate::frame::Frame;
+use crate::input::{Key, Pointer};
 pub use error::{Error, Result};
 use std::path::PathBuf;
+use wry::WebView;
 
 pub type BrowserId = u64;
 
@@ -27,4 +30,66 @@ pub struct BrowserOptions {
     pub zoom: f64,
     pub incognito: bool,
     pub fps: u32,
+}
+
+pub trait Engine: Sized {
+    type Browser: Browser;
+
+    fn start(options: StartOptions) -> Result<Self>;
+
+    fn stop(&mut self);
+
+    fn update(&mut self) {}
+
+    fn use_memory_frames(&mut self) -> bool;
+
+    fn open(&mut self, id: BrowserId, options: BrowserOptions) -> Result<()>;
+
+    fn close(&mut self, id: BrowserId);
+
+    fn with_browser(&mut self, id: BrowserId, task: impl FnOnce(&mut Self::Browser) + Send + 'static);
+
+    fn take_frame(&mut self, id: BrowserId) -> Option<Frame>;
+}
+
+pub trait Browser {
+    fn webview(&self) -> &WebView;
+
+    fn reload_from_origin(&self);
+
+    fn resize(&mut self, width: u32, height: u32);
+
+    fn set_fps(&mut self, fps: u32);
+
+    fn pointer(&mut self, x: f64, y: f64, pointer: Pointer);
+
+    fn focus(&self);
+
+    fn key(&self, key: &Key);
+
+    fn text(&self, text: &str);
+
+    fn navigate(&self, url: &str) {
+        self.webview().load_url(url).ok();
+    }
+
+    fn reload(&self, ignore_cache: bool) {
+        if ignore_cache {
+            self.reload_from_origin();
+        } else {
+            self.webview().reload().ok();
+        }
+    }
+
+    fn go_back(&self) {
+        self.webview().go_back().ok();
+    }
+
+    fn go_forward(&self) {
+        self.webview().go_forward().ok();
+    }
+
+    fn zoom(&self, zoom: f64) {
+        self.webview().zoom(zoom).ok();
+    }
 }

@@ -42,7 +42,7 @@ internal class WryBrowser(
     inputAcceptor: InputAcceptor? = null
 ) : Browser, InputHandler {
 
-    internal val id: Long
+    internal val id = backend.nextBrowserId()
 
     private val logger = LogManager.getLogger("LiquidBounce/WryBrowser/${System.identityHashCode(this)}")
 
@@ -69,7 +69,7 @@ internal class WryBrowser(
 
         val quality = GlobalBrowserSettings.quality
         val (width, height) = size
-        id = WryNative.createBrowser(url, width, height, quality.toDouble(), isIncognito, fps)
+        WryNative.createBrowser(id, url, width, height, quality.toDouble(), isIncognito, fps)
 
         logger.info("Initialized browser (url='$url')")
     }

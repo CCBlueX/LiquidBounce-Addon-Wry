@@ -5,9 +5,9 @@ mod gtk;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::frame::{Frame, PixelSlot};
-use crate::input::{Key, Pointer};
-use log::info;
 use compositor::{Command, Compositor};
+use gtk::{Browser, Gtk};
+use log::info;
 use smithay::backend::allocator::{dmabuf::Dmabuf, Buffer as _};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use std::collections::HashMap;
@@ -36,9 +36,8 @@ type Slots = Arc<Mutex<HashMap<BrowserId, BrowserSlot>>>;
 
 pub struct Engine {
     compositor: Compositor,
-    gtk: gtk::Gtk,
+    gtk: Gtk,
     slots: Slots,
-    next_id: BrowserId,
 }
 
 fn socket_path() -> engine::Result<PathBuf> {
@@ -55,8 +54,10 @@ fn socket_path() -> engine::Result<PathBuf> {
     Ok(dir.join(name))
 }
 
-impl Engine {
-    pub fn start(options: StartOptions) -> engine::Result<Self> {
+impl engine::Engine for Engine {
+    type Browser = Browser;
+
+    fn start(options: StartOptions) -> engine::Result<Self> {
         let socket = socket_path()?;
         if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
             // WebKit's web processes start GTK themselves and need a display, only missing outside a desktop session
@@ -65,7 +66,7 @@ impl Engine {
         let slots = Slots::default();
         let render_node = options.render_node.filter(|_| options.gpu_frames);
         let mut compositor = Compositor::start(&socket, slots.clone(), render_node.as_deref(), options.formats)?;
-        let gtk = match gtk::Gtk::start(&socket, options.data_dir) {
+        let gtk = match Gtk::start(&socket, options.data_dir, compositor.sender()) {
             Ok(gtk) => gtk,
             Err(error) => {
                 compositor.stop();
@@ -74,32 +75,26 @@ impl Engine {
         };
         info!("WebKitGTK {}.{}.{} on {}", webkit_version().0, webkit_version().1, webkit_version().2,
             socket.display());
-        Ok(Self { compositor, gtk, slots, next_id: 0 })
+        Ok(Self { compositor, gtk, slots })
     }
 
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         self.gtk.stop();
         self.compositor.stop();
         self.slots.lock().unwrap().clear();
     }
 
-    pub fn update(&mut self) {}
-
-    pub fn use_memory_frames(&mut self) -> bool {
+    fn use_memory_frames(&mut self) -> bool {
         false
     }
 
-    pub fn create_browser(&mut self, options: BrowserOptions) -> engine::Result<BrowserId> {
-        self.next_id += 1;
-        let id = self.next_id;
+    fn open(&mut self, id: BrowserId, options: BrowserOptions) -> engine::Result<()> {
         self.slots.lock().unwrap().insert(id, BrowserSlot::default());
-        self.compositor.send(Command::Size { browser: id, width: options.width, height: options.height });
-        self.compositor.send(Command::Fps { browser: id, fps: options.fps });
-        self.gtk.create(id, options);
-        Ok(id)
+        self.gtk.open(id, options);
+        Ok(())
     }
 
-    pub fn close_browser(&mut self, id: BrowserId) {
+    fn close(&mut self, id: BrowserId) {
         self.gtk.close(id);
         self.compositor.send(Command::Remove(id));
         if let Some(slot) = self.slots.lock().unwrap().remove(&id) {
@@ -109,49 +104,11 @@ impl Engine {
         }
     }
 
-    pub fn navigate(&mut self, id: BrowserId, url: String) {
-        self.gtk.navigate(id, url);
+    fn with_browser(&mut self, id: BrowserId, task: impl FnOnce(&mut Browser) + Send + 'static) {
+        self.gtk.with_browser(id, task);
     }
 
-    pub fn reload(&mut self, id: BrowserId, ignore_cache: bool) {
-        self.gtk.reload(id, ignore_cache);
-    }
-
-    pub fn go_back(&mut self, id: BrowserId) {
-        self.gtk.go_back(id);
-    }
-
-    pub fn go_forward(&mut self, id: BrowserId) {
-        self.gtk.go_forward(id);
-    }
-
-    pub fn resize(&mut self, id: BrowserId, width: u32, height: u32, zoom: f64) {
-        self.compositor.send(Command::Size { browser: id, width, height });
-        self.gtk.resize(id, width, height, zoom);
-    }
-
-    pub fn set_fps(&mut self, id: BrowserId, fps: u32) {
-        self.compositor.send(Command::Fps { browser: id, fps });
-    }
-
-    pub fn pointer(&mut self, id: BrowserId, x: f64, y: f64, pointer: Pointer) {
-        self.compositor.send(Command::Pointer { browser: id, x, y, pointer });
-    }
-
-    pub fn focus(&mut self, id: BrowserId) {
-        self.compositor.send(Command::Focus(id));
-        self.gtk.focus(id);
-    }
-
-    pub fn key(&mut self, id: BrowserId, key: Key) {
-        self.gtk.key(id, key);
-    }
-
-    pub fn text(&mut self, id: BrowserId, text: String) {
-        self.gtk.text(id, text);
-    }
-
-    pub fn take_frame(&mut self, id: BrowserId) -> Option<Frame> {
+    fn take_frame(&mut self, id: BrowserId) -> Option<Frame> {
         let mut slots = self.slots.lock().unwrap();
         let slot = slots.get_mut(&id)?;
 

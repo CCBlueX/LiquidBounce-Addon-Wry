@@ -1,4 +1,4 @@
-use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
+use crate::engine::{self, Browser as _, BrowserId, BrowserOptions, Engine as _, Error, StartOptions};
 use crate::event::{install_logger, take_events};
 use crate::frame::Frame;
 use crate::input::{Key, MouseButton, Pointer};
@@ -96,8 +96,8 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_useMe
 }
 
 #[no_mangle]
-pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_createBrowser(mut env: JNIEnv, _: JClass, url: JString,
-    width: jint, height: jint, zoom: jdouble, incognito: jboolean, fps: jint) -> jlong {
+pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_createBrowser(mut env: JNIEnv, _: JClass, id: jlong,
+    url: JString, width: jint, height: jint, zoom: jdouble, incognito: jboolean, fps: jint) {
     with_engine(&mut env, |engine, env| {
         let options = BrowserOptions {
             url: string(env, &url)?,
@@ -107,57 +107,69 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_creat
             incognito: incognito != 0,
             fps: fps.max(1) as u32,
         };
-        engine.create_browser(options).map(|id| id as jlong)
+        engine.open(id as BrowserId, options)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_closeBrowser(mut env: JNIEnv, _: JClass, id: jlong) {
+    with_engine(&mut env, |engine, _| {
+        engine.close(id as BrowserId);
+        Ok(())
     })
 }
 
 macro_rules! browser_call {
-    ($name:ident($($arg:ident: $ty:ty),*) => |$engine:ident, $env:ident, $id:ident| $body:expr) => {
+    ($name:ident($text:ident: JString $(, $arg:ident: $ty:ty)*) => |$browser:ident| $body:expr) => {
+        #[no_mangle]
+        pub extern "system" fn $name(mut env: JNIEnv, _: JClass, id: jlong, $text: JString $(, $arg: $ty)*) {
+            with_engine(&mut env, |engine, env| {
+                let $text = string(env, &$text)?;
+                engine.with_browser(id as BrowserId, move |$browser| $body);
+                Ok(())
+            })
+        }
+    };
+    ($name:ident($($arg:ident: $ty:ty),*) => |$browser:ident| $body:expr) => {
         #[no_mangle]
         pub extern "system" fn $name(mut env: JNIEnv, _: JClass, id: jlong $(, $arg: $ty)*) {
-            with_engine(&mut env, |$engine, $env| {
-                let $id = id as BrowserId;
-                let _ = &$env;
-                $body;
+            with_engine(&mut env, |engine, _| {
+                engine.with_browser(id as BrowserId, move |$browser| $body);
                 Ok(())
             })
         }
     };
 }
 
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_closeBrowser() => |engine, env, id| engine.close_browser(id));
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_navigate(url: JString) => |engine, env, id| {
-    let url = string(env, &url)?;
-    engine.navigate(id, url)
-});
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_reload(ignore_cache: jboolean) => |engine, env, id|
-    engine.reload(id, ignore_cache != 0));
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_goBack() => |engine, env, id| engine.go_back(id));
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_goForward() => |engine, env, id| engine.go_forward(id));
+browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_navigate(url: JString) => |browser| browser.navigate(&url));
+browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_reload(ignore_cache: jboolean) => |browser|
+    browser.reload(ignore_cache != 0));
+browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_goBack() => |browser| browser.go_back());
+browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_goForward() => |browser| browser.go_forward());
 browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_resize(width: jint, height: jint, zoom: jdouble) =>
-    |engine, env, id| engine.resize(id, width.max(1) as u32, height.max(1) as u32, zoom));
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_setFps(fps: jint) => |engine, env, id|
-    engine.set_fps(id, fps.max(1) as u32));
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_mouseMove(x: jdouble, y: jdouble) => |engine, env, id|
-    engine.pointer(id, x, y, Pointer::Move));
+    |browser| {
+        browser.resize(width.max(1) as u32, height.max(1) as u32);
+        browser.zoom(zoom);
+    });
+browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_setFps(fps: jint) => |browser|
+    browser.set_fps(fps.max(1) as u32));
+browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_mouseMove(x: jdouble, y: jdouble) => |browser|
+    browser.pointer(x, y, Pointer::Move));
 browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_mouseButton(x: jdouble, y: jdouble, button: jint,
-    pressed: jboolean) => |engine, env, id| {
+    pressed: jboolean) => |browser| {
     let button = match button {
         1 => MouseButton::Middle,
         2 => MouseButton::Right,
         _ => MouseButton::Left,
     };
-    engine.pointer(id, x, y, Pointer::Button(button, pressed != 0))
+    browser.pointer(x, y, Pointer::Button(button, pressed != 0))
 });
 browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_mouseScroll(x: jdouble, y: jdouble, steps: jdouble) =>
-    |engine, env, id| engine.pointer(id, x, y, Pointer::Scroll(steps)));
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_focus() => |engine, env, id| engine.focus(id));
+    |browser| browser.pointer(x, y, Pointer::Scroll(steps)));
+browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_focus() => |browser| browser.focus());
 browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_key(pressed: jboolean, keycode: jint, scancode: jint,
-    modifiers: jint) => |engine, env, id| engine.key(id, Key { pressed: pressed != 0, keycode, scancode, modifiers }));
-browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_text(text: JString) => |engine, env, id| {
-    let text = string(env, &text)?;
-    engine.text(id, text)
-});
+    modifiers: jint) => |browser| browser.key(&Key { pressed: pressed != 0, keycode, scancode, modifiers }));
+browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_text(text: JString) => |browser| browser.text(&text));
 
 /// Events since the last call as `WryEvent`s, or null when there are none.
 #[no_mangle]
