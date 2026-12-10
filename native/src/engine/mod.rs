@@ -1,9 +1,11 @@
 //! What every platform's engine offers the game, independent of how it gets there.
 
+mod error;
+
+pub use error::{Error, Result};
 use std::path::PathBuf;
 
 pub type BrowserId = u64;
-pub type Result<T> = std::result::Result<T, String>;
 
 pub struct StartOptions {
     /// Where cookies, storage and caches of non-incognito browsers are kept.

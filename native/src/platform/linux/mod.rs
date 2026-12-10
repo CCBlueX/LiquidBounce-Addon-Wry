@@ -3,7 +3,7 @@
 mod compositor;
 mod gtk;
 
-use crate::engine::{self, BrowserId, BrowserOptions, StartOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::event::info;
 use crate::frame::Frame;
 use crate::input::{Key, Pointer};
@@ -58,7 +58,8 @@ fn socket_path() -> engine::Result<PathBuf> {
         return Ok(runtime.join(name));
     }
     let dir = std::env::temp_dir().join(format!("liquidbounce-wry-{}", unsafe { libc::getuid() }));
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)
+        .map_err(|source| Error::Path { path: dir.clone(), source })?;
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).ok();
     // GTK doesn't open a Wayland display without it; only happens outside a desktop session, before GTK runs
     unsafe { std::env::set_var("XDG_RUNTIME_DIR", &dir) };
