@@ -23,12 +23,12 @@ import org.lwjgl.system.MemoryUtil
  *
  * Only possible while the game renders with OpenGL on an EGL context of a GPU with a DRM render node.
  */
-internal class WryDmaBufImporter private constructor(
+internal class DmaBufImporter private constructor(
     private val display: Long,
     private val capabilities: EGLCapabilities,
     override val renderNode: String,
     override val formats: LongArray
-) : WryGpuImporter() {
+) : FrameImporter() {
 
     // The EGL import already hands over the channels in order
     override val bgra = false
@@ -150,7 +150,7 @@ internal class WryDmaBufImporter private constructor(
         /**
          * An importer for the game's EGL context, or null when the game can't take dmabufs.
          */
-        fun create(): WryDmaBufImporter? {
+        fun create(): DmaBufImporter? {
             try {
                 EGL.getCapabilities()
             } catch (_: IllegalStateException) {
@@ -181,7 +181,7 @@ internal class WryDmaBufImporter private constructor(
                 logger.info("The game's GPU has no DRM render node, pages are copied through memory")
                 return null
             }
-            return WryDmaBufImporter(display, capabilities, renderNode, formats(display, capabilities))
+            return DmaBufImporter(display, capabilities, renderNode, formats(display, capabilities))
         }
 
         private fun renderNode(display: Long): String? = MemoryStack.stackPush().use { stack ->

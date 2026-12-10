@@ -13,7 +13,7 @@ import org.lwjgl.opengl.GL31
  * Binds the IOSurfaces CARenderer draws the pages into on macOS to rectangle textures of the game's OpenGL context,
  * and copies every new frame on the GPU into a texture the game's renderer samples, turned the right way up.
  */
-internal class WryIoSurfaceImporter : WryGpuImporter() {
+internal class IoSurfaceImporter : FrameImporter() {
 
     override val bgra = false
 
@@ -85,7 +85,7 @@ internal class WryIoSurfaceImporter : WryGpuImporter() {
 
     companion object {
 
-        fun create() = WryIoSurfaceImporter()
+        fun create() = IoSurfaceImporter()
 
     }
 

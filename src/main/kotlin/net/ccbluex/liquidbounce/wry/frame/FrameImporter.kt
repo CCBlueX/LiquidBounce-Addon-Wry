@@ -15,7 +15,7 @@ import org.lwjgl.system.Platform
  * Brings frames that stay on the GPU into textures of the game's OpenGL context, importing each buffer of the native
  * library once: the web views draw into the same few buffers over and over.
  */
-internal abstract class WryGpuImporter : AutoCloseable {
+internal abstract class FrameImporter : AutoCloseable {
 
     protected class Imported(
         val texture: GpuTexture,
@@ -127,7 +127,7 @@ internal abstract class WryGpuImporter : AutoCloseable {
         /**
          * An importer for this system, or null when frames have to go through memory.
          */
-        fun create(): WryGpuImporter? {
+        fun create(): FrameImporter? {
             val backend = RenderSystem.getDevice().deviceInfo.backendName()
             if (!backend.contains("OpenGL", ignoreCase = true)) {
                 logger.info("The game renders with $backend, pages are copied through memory")
@@ -136,9 +136,9 @@ internal abstract class WryGpuImporter : AutoCloseable {
 
             return runCatching {
                 when (Platform.get()) {
-                    Platform.LINUX -> WryDmaBufImporter.create()
-                    Platform.WINDOWS -> WryD3D11Importer.create()
-                    Platform.MACOSX -> WryIoSurfaceImporter.create()
+                    Platform.LINUX -> DmaBufImporter.create()
+                    Platform.WINDOWS -> SharedTextureImporter.create()
+                    Platform.MACOSX -> IoSurfaceImporter.create()
                     else -> null
                 }
             }.onFailure {
