@@ -3,6 +3,8 @@
 use super::TITLE_PREFIX;
 use crate::api::{self, BrowserId, BrowserOptions, EventKind, Key, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::{keys, script};
+use gtk::cairo::Operator;
+use gtk::gdk::ffi::{GDK_KEY_PRESS, GDK_KEY_RELEASE};
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -189,7 +191,7 @@ impl State {
             window.set_visual(Some(&visual));
         }
         window.connect_draw(|_, cr| {
-            cr.set_operator(cairo::Operator::Source);
+            cr.set_operator(Operator::Source);
             cr.set_source_rgba(0.0, 0.0, 0.0, 0.0);
             cr.paint().ok();
             glib::Propagation::Proceed
@@ -252,9 +254,6 @@ fn connect(id: BrowserId, view: &webkit2gtk::WebView) {
         api::push_event(id, EventKind::Failed, -2, "", format!("The page's process ended: {reason:?}"));
     });
 }
-
-const GDK_KEY_PRESS: i32 = 8;
-const GDK_KEY_RELEASE: i32 = 9;
 
 fn modifier_state(modifiers: i32) -> u32 {
     let mut state = 0;
