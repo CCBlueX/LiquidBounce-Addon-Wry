@@ -163,6 +163,8 @@ public final class WryNative {
 
     public static native void text(long id, String text);
 
+    public static native void dropFiles(long id, double x, double y, String[] paths);
+
     public static native WryEvent @Nullable [] pollEvents();
 
     /**

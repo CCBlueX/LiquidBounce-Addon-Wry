@@ -30,6 +30,12 @@ addEventListener('keydown', (e) => console.log(`keydown:${e.key}:${e.code}:${e.c
 addEventListener('mousedown', (e) => console.log(`mousedown:${e.button}:${e.clientX}:${e.clientY}`));
 addEventListener('wheel', (e) => console.log('wheel:' + Math.sign(e.deltaY)));
 addEventListener('resize', () => console.log(`resize ${innerWidth}x${innerHeight}`));
+for (const type of ['dragenter', 'dragover']) addEventListener(type, (e) => e.preventDefault());
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  console.log(`drop:${e.dataTransfer.files.length}:${file.name}:${(await file.text()).trim()}`);
+});
 console.warn('a warning');
 </script></body></html>"##;
 
@@ -441,6 +447,20 @@ fn main() {
         browser.resize(width, height);
         browser.zoom(1.0);
     });
+
+    let dropped = std::env::temp_dir().join(format!("liquidbounce-wry-drop-{}.txt", std::process::id()));
+    std::fs::write(&dropped, "dropped äöü").unwrap();
+    test.events.clear();
+    let files = vec![dropped.clone()];
+    test.engine.with_browser(browser, move |browser| browser.drop_files(300.0, 200.0, &files));
+    let name = dropped.file_name().unwrap().to_string_lossy().to_string();
+    test.console(&format!("drop:1:{name}:dropped äöü"));
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        test.pump();
+    }
+    test.check(!test.events.iter().any(|e| e.kind == EventKind::Url), "the page stays after a drop");
+    std::fs::remove_file(&dropped).ok();
 
     let missing = format!("{base}/missing");
     test.engine.with_browser(browser, move |browser| browser.navigate(&missing));

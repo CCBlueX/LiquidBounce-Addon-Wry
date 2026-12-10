@@ -285,6 +285,16 @@ internal class WryBrowser(
         native { WryNative.mouseScroll(id, x.toDouble(), y.toDouble(), delta) }
     }
 
+    internal fun acceptsInputAt(x: Double, y: Double) =
+        visible && inputListener?.acceptor?.acceptsInput() == true &&
+            x >= viewport.x && x < viewport.x + viewport.width &&
+            y >= viewport.y && y < viewport.y + viewport.height
+
+    internal fun dropFiles(paths: List<String>, x: Double, y: Double) {
+        val (localX, localY) = viewport.transform(x, y)
+        native { WryNative.dropFiles(id, localX, localY, paths.toTypedArray()) }
+    }
+
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int) = native {
         WryNative.focus(id)
         WryNative.key(id, true, keyCode, scanCode, modifiers)
