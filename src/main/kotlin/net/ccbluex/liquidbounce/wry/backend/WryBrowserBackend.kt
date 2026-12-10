@@ -10,6 +10,7 @@ import net.ccbluex.liquidbounce.integration.task.TaskManager
 import net.ccbluex.liquidbounce.utils.client.error.ErrorHandler
 import net.ccbluex.liquidbounce.utils.client.mc
 import net.ccbluex.liquidbounce.utils.kotlin.sortedInsert
+import net.ccbluex.liquidbounce.utils.render.refreshRate
 import net.ccbluex.liquidbounce.wry.browser.PointerGrab
 import net.ccbluex.liquidbounce.wry.browser.WryBrowser
 import net.ccbluex.liquidbounce.wry.frame.FrameImporter
@@ -71,7 +72,8 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
                     folder.resolve("data").absolutePath,
                     importer != null,
                     importer?.renderNode,
-                    importer?.formats ?: LongArray(0)
+                    importer?.formats ?: LongArray(0),
+                    refreshRate.toInt()
                 )
             } else if (importer == null && !WryNative.useMemoryFrames()) {
                 logger.error("Pages can't be shown, restart the game")

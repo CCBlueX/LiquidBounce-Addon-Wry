@@ -21,6 +21,7 @@ pub struct StartOptions {
     pub render_node: Option<PathBuf>,
     /// Linux: DRM fourcc and modifier pairs the game can import, empty for the common ones.
     pub formats: Vec<(u32, u64)>,
+    pub refresh_rate: u32,
 }
 
 pub struct BrowserOptions {

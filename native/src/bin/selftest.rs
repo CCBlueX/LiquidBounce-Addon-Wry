@@ -353,7 +353,7 @@ fn main() {
 
     install_logger();
     let started = Instant::now();
-    let engine = match Engine::start(StartOptions { data_dir: data_dir.clone(), gpu_frames, render_node: None, formats: Vec::new() }) {
+    let engine = match Engine::start(StartOptions { data_dir: data_dir.clone(), gpu_frames, render_node: None, formats: Vec::new(), refresh_rate: 144 }) {
         Ok(engine) => engine,
         Err(error) => {
             println!("FAILED: start: {error}");
@@ -523,7 +523,7 @@ fn main() {
 
     let animated = 3;
     test.engine.open(animated, BrowserOptions {
-        url: format!("{base}/animated"), width, height, zoom: 1.0, incognito: false, fps: 60,
+        url: format!("{base}/animated"), width, height, zoom: 1.0, incognito: false, fps: 144,
     }).unwrap();
     test.wait_for("animated page loaded", Duration::from_secs(20),
         move |e| e.kind == EventKind::Loaded && e.browser == animated);

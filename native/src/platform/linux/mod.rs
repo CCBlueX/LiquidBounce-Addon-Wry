@@ -2,6 +2,7 @@
 
 mod compositor;
 mod gtk;
+mod vblank;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::frame::{Frame, PixelSlot};
@@ -17,6 +18,8 @@ use std::sync::{Arc, Mutex};
 
 /// Windows are titled with this and their browser's id.
 const TITLE_PREFIX: &str = "liquidbounce-wry-";
+
+const OUTPUT_SIZE_MM: (i32, i32) = (527, 296);
 
 struct DmaBufFrame {
     id: u64,
@@ -67,7 +70,9 @@ impl engine::Engine for Engine {
         let slots = Slots::default();
         let render_node = options.render_node.filter(|_| options.gpu_frames);
         let gpu_frames = render_node.is_some();
-        let mut compositor = Compositor::start(&socket, slots.clone(), render_node.as_deref(), options.formats)?;
+        vblank::install(options.refresh_rate);
+        let mut compositor = Compositor::start(&socket, slots.clone(), render_node.as_deref(), options.formats,
+            options.refresh_rate)?;
         let gtk = match Gtk::start(&socket, options.data_dir, compositor.sender()) {
             Ok(gtk) => gtk,
             Err(error) => {
