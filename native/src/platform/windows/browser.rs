@@ -2,10 +2,11 @@
 
 use super::{State, WINDOW_CLASS};
 use crate::engine::{self, BrowserId, BrowserOptions, Error};
-use crate::event::{Event, EventKind, push, push_event, warn};
+use crate::event::{Event, EventKind, push, push_event};
 use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::input::keys;
 use crate::page;
+use log::warn;
 use serde_json::json;
 use std::num::NonZeroIsize;
 use std::result;
@@ -383,7 +384,7 @@ impl Browser {
             let size = frame.ContentSize()?;
             let texture: ID3D11Texture2D = unsafe { frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()? };
             if let Err(error) = targets.lock().unwrap().frame(&texture, size.Width as u32, size.Height as u32) {
-                warn(format!("A frame could not be taken: {}", Error::from(error)));
+                warn!("A frame could not be taken: {}", Error::from(error));
             }
             frame.Close()?;
             Ok(())
@@ -429,7 +430,7 @@ impl Browser {
         self.webview.zoom(zoom).ok();
         match self.start_capture(state) {
             Ok(capture) => self.capture = Some(capture),
-            Err(error) => warn(format!("The page can't be captured at {width}x{height}: {}", Error::from(error))),
+            Err(error) => warn!("The page can't be captured at {width}x{height}: {}", Error::from(error)),
         }
     }
 

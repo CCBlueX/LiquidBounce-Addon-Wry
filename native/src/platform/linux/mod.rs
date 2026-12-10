@@ -4,9 +4,9 @@ mod compositor;
 mod gtk;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
-use crate::event::info;
 use crate::frame::Frame;
 use crate::input::{Key, Pointer};
+use log::info;
 use compositor::{Command, Compositor};
 use smithay::backend::allocator::{dmabuf::Dmabuf, Buffer as _};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
@@ -83,8 +83,8 @@ impl Engine {
                 return Err(error);
             }
         };
-        info(format!("WebKitGTK {}.{}.{} on {}", webkit_version().0, webkit_version().1, webkit_version().2,
-            socket.display()));
+        info!("WebKitGTK {}.{}.{} on {}", webkit_version().0, webkit_version().1, webkit_version().2,
+            socket.display());
         Ok(Self { compositor, gtk, slots, next_id: 0 })
     }
 

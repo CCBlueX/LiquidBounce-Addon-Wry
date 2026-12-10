@@ -1,5 +1,5 @@
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
-use crate::event::take_events;
+use crate::event::{install_logger, take_events};
 use crate::frame::Frame;
 use crate::input::{Key, MouseButton, Pointer};
 #[cfg(target_os = "macos")]
@@ -58,6 +58,7 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_start
         if shared.0.is_some() {
             return Err(Error::AlreadyStarted);
         }
+        install_logger();
         let data_dir = string(env, &data_dir)?.into();
         let render_node = if render_node.is_null() { None } else { Some(string(env, &render_node)?.into()) };
         let length = env.get_array_length(&formats)? as usize;

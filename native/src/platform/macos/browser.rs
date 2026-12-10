@@ -2,11 +2,12 @@
 
 use super::navigation::NavigationDelegate;
 use crate::engine::{self, BrowserId, BrowserOptions, Error};
-use crate::event::{Event, EventKind, push, push_event, warn};
+use crate::event::{Event, EventKind, push, push_event};
 use crate::frame::Frame;
 use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::input::keys;
 use crate::page;
+use log::warn;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -291,7 +292,7 @@ impl Browser {
             gone(old.surface_id());
         }
         if hosts_remotely(&layer, 0) {
-            warn("WebKit shows the page through the window server, it is copied through memory");
+            warn!("WebKit shows the page through the window server, it is copied through memory");
             self.gpu = None;
             return;
         }

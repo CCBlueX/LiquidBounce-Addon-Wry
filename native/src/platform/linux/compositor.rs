@@ -3,8 +3,9 @@
 
 use super::{DmaBufFrame, ShmFrame, Slots, TITLE_PREFIX};
 use crate::engine::{self, BrowserId, Error};
-use crate::event::{Event, EventKind, info, push, warn};
+use crate::event::{Event, EventKind, push};
 use crate::input::{MouseButton, Pointer};
+use log::{info, warn};
 use smithay::backend::allocator::{dmabuf::Dmabuf, Format, Fourcc, Modifier};
 use smithay::backend::input::{Axis, AxisSource, ButtonState};
 use smithay::input::keyboard::XkbConfig;
@@ -318,7 +319,7 @@ impl CompositorHandler for State {
             }
         });
         if copied.is_err() {
-            warn("A window committed a buffer that is neither shared memory nor a dmabuf");
+            warn!("A window committed a buffer that is neither shared memory nor a dmabuf");
         }
         buffer.release();
     }
@@ -413,7 +414,7 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
         let mut dmabuf = DmabufState::new();
         let dmabuf_global = render_node.as_deref().and_then(|node| {
             let Some(device) = fs::metadata(node).ok().map(|metadata| metadata.rdev()) else {
-                warn(format!("Render node {} not found, the page is copied through memory", node.display()));
+                warn!("Render node {} not found, the page is copied through memory", node.display());
                 return None;
             };
             let mut formats: Vec<Format> = formats.iter()
@@ -425,7 +426,7 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
                     .collect();
             }
             let feedback = DmabufFeedbackBuilder::new(device, formats).build().ok()?;
-            info(format!("Offering dmabufs on {}", node.display()));
+            info!("Offering dmabufs on {}", node.display());
             Some(dmabuf.create_global_with_default_feedback::<State>(&dh, &feedback))
         });
 

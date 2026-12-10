@@ -4,9 +4,10 @@
 mod browser;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
-use crate::event::{EventKind, info, push_event, warn};
+use crate::event::{EventKind, push_event};
 use crate::frame::Frame;
 use crate::input::{Key, Pointer};
+use log::{info, warn};
 use browser::Browser;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -78,7 +79,7 @@ impl Engine {
         if unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.is_err() || version.is_null() {
             return Err(Error::NoRuntime);
         }
-        info(format!("WebView2 runtime {}", take_pwstr(version)));
+        info!("WebView2 runtime {}", take_pwstr(version));
 
         let slots = Slots::default();
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -104,7 +105,7 @@ impl Engine {
             Ok(())
         });
         if !self.queue.TryEnqueue(&handler).unwrap_or(false) {
-            warn("The WebView2 thread is gone");
+            warn!("The WebView2 thread is gone");
         }
     }
 
@@ -127,7 +128,7 @@ impl Engine {
             done_tx.send(()).ok();
         });
         if done_rx.recv_timeout(Duration::from_secs(5)).is_err() {
-            warn("WebView2 did not stop in time");
+            warn!("WebView2 did not stop in time");
             return;
         }
         if let Some(thread) = self.thread.take() {
@@ -268,7 +269,7 @@ fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<engine::Result<D
         let adapter = unsafe { device.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetDesc()) }
             .map(|desc| String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_string())
             .unwrap_or_default();
-        info(format!("Capturing pages on {adapter}"));
+        info!("Capturing pages on {adapter}");
         let capture_device: IDirect3DDevice = unsafe {
             CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)
                 .and_then(|d| d.cast())

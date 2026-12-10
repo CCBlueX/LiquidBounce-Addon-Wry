@@ -7,9 +7,9 @@ mod browser;
 mod navigation;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
-use crate::event::info;
 use crate::frame::Frame;
 use crate::input::{Key, Pointer};
+use log::info;
 use browser::Browser;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -50,7 +50,7 @@ impl Engine {
         let device = MTLCreateSystemDefaultDevice();
         let queue = device.as_ref().and_then(|device| device.newCommandQueue());
         if let Some(device) = &device {
-            info(format!("Rendering pages on {}", device.name()));
+            info!("Rendering pages on {}", device.name());
         }
         let gpu_frames = options.gpu_frames && queue.is_some();
         Ok(Self { mtm, gpu_frames, device, queue, browsers: HashMap::new(), next_id: 0 })
