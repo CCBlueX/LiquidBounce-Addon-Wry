@@ -128,7 +128,7 @@ impl Test {
     /// Waits for a frame of the given size, or a multiple of it on a screen that scales, as BGRA rows.
     fn frame(&mut self, browser: BrowserId, width: u32, height: u32) -> Option<Image> {
         let started = Instant::now();
-        let fits = |w: u32, h: u32| w >= width && w % width == 0 && h * width == w * height;
+        let fits = |w: u32, h: u32| w >= width && w.is_multiple_of(width) && h * width == w * height;
         while started.elapsed() < Duration::from_secs(10) {
             if let Some(frame) = self.engine.take_frame(browser) {
                 self.frames += 1;
@@ -160,7 +160,7 @@ impl Test {
 
     fn save(&self, name: &str, image: &Image) {
         let mut rgba = image.pixels.clone();
-        rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
         let path = self.out.join(format!("{name}.png"));
         let file = std::fs::File::create(&path).unwrap();
         let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width, image.height);
@@ -211,7 +211,7 @@ impl Image {
             pixels.extend_from_slice(&data[start..start + (width * 4) as usize]);
         }
         if !bgra {
-            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+            pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
         }
         Self { pixels, width, height, scale: 1 }
     }

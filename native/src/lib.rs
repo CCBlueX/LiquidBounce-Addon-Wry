@@ -76,7 +76,7 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_WryNative_start(mut env
         let length = env.get_array_length(&formats).map_err(|e| e.to_string())? as usize;
         let mut pairs = vec![0i64; length];
         env.get_long_array_region(&formats, 0, &mut pairs).map_err(|e| e.to_string())?;
-        let formats = pairs.chunks_exact(2).map(|pair| (pair[0] as u32, pair[1] as u64)).collect();
+        let formats = pairs.as_chunks::<2>().0.iter().map(|&[code, modifier]| (code as u32, modifier as u64)).collect();
         shared.0 = Some(Engine::start(StartOptions { data_dir, gpu_frames: gpu_frames != 0, render_node, formats })?);
         Ok(())
     })
