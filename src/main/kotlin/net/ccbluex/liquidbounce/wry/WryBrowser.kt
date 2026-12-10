@@ -29,7 +29,7 @@ import org.lwjgl.system.MemoryUtil
  * Everything that reaches the native library happens on the render thread.
  */
 @Suppress("TooManyFunctions")
-class WryBrowser internal constructor(
+internal class WryBrowser(
     private val backend: WryBrowserBackend,
     url: String,
     viewport: BrowserViewport,

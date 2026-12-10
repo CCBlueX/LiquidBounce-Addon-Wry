@@ -85,7 +85,9 @@ internal object WryNative {
         if (isLoaded) {
             return
         }
-        check(isSupported) { "Wry has no library for ${System.getProperty("os.name")} on ${System.getProperty("os.arch")}" }
+        check(isSupported) {
+            "Wry has no library for ${System.getProperty("os.name")} on ${System.getProperty("os.arch")}"
+        }
 
         val bytes = WryNative::class.java.getResourceAsStream(resource!!)!!.use { it.readBytes() }
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -204,7 +206,7 @@ internal object WryNative {
 /**
  * Something that happened in the native library, see `EventKind` there.
  */
-class WryEvent(
+internal class WryEvent(
     val browser: Long,
     val kind: Int,
     val code: Int,

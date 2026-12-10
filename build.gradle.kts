@@ -1,6 +1,9 @@
+import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
+
 plugins {
     alias(libs.plugins.fabric.loom)
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.detekt)
 }
 
 base {
@@ -164,6 +167,8 @@ java {
 }
 
 kotlin {
+    explicitApi()
+
     compilerOptions {
         jvmToolchain(libs.versions.jdk.get().toInt())
         // LiquidBounce is compiled with preview features, which marks its classes as pre-release
@@ -171,6 +176,19 @@ kotlin {
         // As in LiquidBounce, whose API uses them
         freeCompilerArgs.add("-Xcompanion-blocks-and-extensions")
     }
+
+    target.compilations.named("gametest") {
+        associateWith(target.compilations.getByName("main"))
+    }
+
+    @OptIn(ExperimentalAbiValidation::class)
+    abiValidation()
+}
+
+detekt {
+    config.setFrom(file("config/detekt/detekt.yml"))
+    buildUponDefaultConfig = true
+    source.from("src/gametest/kotlin")
 }
 
 tasks.jar {

@@ -21,7 +21,7 @@ private val isBrowserAccelerationDisabled = env("LB_BROWSER_DISABLE_ACCELERATION
  *
  * The web views draw off-screen in the native library, which hands their frames to [update] on the render thread.
  */
-class WryBrowserBackend : BrowserBackend, EventListener {
+internal class WryBrowserBackend : BrowserBackend, EventListener {
 
     private val folder = ConfigSystem.rootFolder.resolve("wry")
     private val logger = LogManager.getLogger("LiquidBounce/Wry")

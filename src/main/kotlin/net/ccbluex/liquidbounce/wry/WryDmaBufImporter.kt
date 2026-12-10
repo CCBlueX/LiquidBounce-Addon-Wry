@@ -211,7 +211,9 @@ internal class WryDmaBufImporter private constructor(
                 }
                 val modifiers = LongArray(count[0])
                 val externalOnly = IntArray(count[0])
-                EXTImageDMABufImportModifiers.eglQueryDmaBufModifiersEXT(display, format, modifiers, externalOnly, count)
+                EXTImageDMABufImportModifiers.eglQueryDmaBufModifiersEXT(
+                    display, format, modifiers, externalOnly, count
+                )
                 for (index in 0 until count[0]) {
                     if (externalOnly[index] == 0) {
                         formats += format.toLong()
