@@ -17,12 +17,12 @@ internal class IoSurfaceImporter : FrameImporter() {
 
     override val bgra = false
 
-    override fun id(frame: LongArray) = frame[4]
-
     private val rectangles = HashMap<Long, Int>()
 
-    override fun import(frame: LongArray, width: Int, height: Int): Imported? {
-        val surface = id(frame)
+    override fun import(buffer: Frame.Buffer): Imported? {
+        val surface = buffer.id
+        val width = buffer.width
+        val height = buffer.height
         val previous = GL11.glGetInteger(GL31.GL_TEXTURE_BINDING_RECTANGLE)
         val rectangle = GL11.glGenTextures()
         GL11.glBindTexture(GL31.GL_TEXTURE_RECTANGLE, rectangle)
@@ -48,8 +48,8 @@ internal class IoSurfaceImporter : FrameImporter() {
         }
     }
 
-    override fun update(imported: Imported, frame: LongArray) {
-        val rectangle = rectangles[id(frame)] ?: return
+    override fun update(imported: Imported, buffer: Frame.Buffer) {
+        val rectangle = rectangles[buffer.id] ?: return
         val texture = (imported.texture as GlTexture).glId()
         val width = imported.width
         val height = imported.height

@@ -57,29 +57,21 @@ internal abstract class FrameImporter : AutoCloseable {
     open val formats: LongArray
         get() = LongArray(0)
 
-    /**
-     * The buffer a frame is in, see [WryNative.takeFrame] for the layout of [frame].
-     */
-    abstract fun id(frame: LongArray): Long
-
-    protected abstract fun import(frame: LongArray, width: Int, height: Int): Imported?
+    protected abstract fun import(buffer: Frame.Buffer): Imported?
 
     /**
      * Brings a new frame of an imported buffer into its texture, where the buffer isn't the texture itself.
      */
-    protected open fun update(imported: Imported, frame: LongArray) = Unit
+    protected open fun update(imported: Imported, buffer: Frame.Buffer) = Unit
 
-    fun texture(frame: LongArray): GpuTextureView? {
-        val id = id(frame)
-        val width = frame[0].toInt()
-        val height = frame[1].toInt()
-        val entry = imported[id]?.takeIf { it.width == width && it.height == height } ?: run {
-            imported.remove(id)?.let(gone::add)
-            val entry = import(frame, width, height) ?: return null
-            imported.put(id, entry)
+    fun texture(buffer: Frame.Buffer): GpuTextureView? {
+        val entry = imported[buffer.id]?.takeIf { it.width == buffer.width && it.height == buffer.height } ?: run {
+            imported.remove(buffer.id)?.let(gone::add)
+            val entry = import(buffer) ?: return null
+            imported.put(buffer.id, entry)
             entry
         }
-        update(entry, frame)
+        update(entry, buffer)
         return entry.view
     }
 

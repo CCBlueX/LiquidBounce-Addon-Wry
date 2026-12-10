@@ -33,41 +33,22 @@ internal class DmaBufImporter private constructor(
     // The EGL import already hands over the channels in order
     override val bgra = false
 
-    override fun id(frame: LongArray) = frame[6]
-
-    override fun import(frame: LongArray, width: Int, height: Int): Imported? {
-        val planes = frame[9].toInt()
-        val texture = createTexture(
-            fourcc = frame[7].toInt(),
-            modifier = frame[8],
-            width = width,
-            height = height,
-            fds = IntArray(planes) { frame[10 + it * 3].toInt() },
-            offsets = IntArray(planes) { frame[11 + it * 3].toInt() },
-            strides = IntArray(planes) { frame[12 + it * 3].toInt() }
-        ) ?: return null
-        return wrap(texture, width, height)
+    override fun import(buffer: Frame.Buffer): Imported? {
+        val texture = (buffer as? Frame.DmaBuf)?.let(::createTexture) ?: return null
+        return wrap(texture, buffer.width, buffer.height)
     }
 
-    @Suppress("LongParameterList")
-    private fun createTexture(
-        fourcc: Int,
-        modifier: Long,
-        width: Int,
-        height: Int,
-        fds: IntArray,
-        offsets: IntArray,
-        strides: IntArray
-    ): Int? = MemoryStack.stackPush().use { stack ->
+    private fun createTexture(buffer: Frame.DmaBuf): Int? = MemoryStack.stackPush().use { stack ->
+        val modifier = buffer.modifier
         val withModifier = capabilities.EGL_EXT_image_dma_buf_import_modifiers && modifier != DRM_FORMAT_MOD_INVALID
-        val attributes = stack.mallocInt(7 + fds.size * 10)
-        attributes.put(EGL14.EGL_WIDTH).put(width)
-            .put(EGL14.EGL_HEIGHT).put(height)
-            .put(EXTImageDMABufImport.EGL_LINUX_DRM_FOURCC_EXT).put(fourcc)
-        for (plane in fds.indices) {
-            attributes.put(PLANE_FD[plane]).put(fds[plane])
-                .put(PLANE_OFFSET[plane]).put(offsets[plane])
-                .put(PLANE_PITCH[plane]).put(strides[plane])
+        val attributes = stack.mallocInt(7 + buffer.fds.size * 10)
+        attributes.put(EGL14.EGL_WIDTH).put(buffer.width)
+            .put(EGL14.EGL_HEIGHT).put(buffer.height)
+            .put(EXTImageDMABufImport.EGL_LINUX_DRM_FOURCC_EXT).put(buffer.fourcc)
+        for (plane in buffer.fds.indices) {
+            attributes.put(PLANE_FD[plane]).put(buffer.fds[plane])
+                .put(PLANE_OFFSET[plane]).put(buffer.offsets[plane])
+                .put(PLANE_PITCH[plane]).put(buffer.strides[plane])
             if (withModifier) {
                 attributes.put(PLANE_MODIFIER_LO[plane]).put(modifier.toInt())
                     .put(PLANE_MODIFIER_HI[plane]).put((modifier ushr 32).toInt())
@@ -82,7 +63,7 @@ internal class DmaBufImporter private constructor(
         )
         if (image == 0L) {
             fail("eglCreateImageKHR failed with 0x${Integer.toHexString(EGL14.eglGetError())} " +
-                "(fourcc 0x${Integer.toHexString(fourcc)}, modifier 0x${java.lang.Long.toHexString(modifier)})")
+                "(fourcc 0x${Integer.toHexString(buffer.fourcc)}, modifier 0x${java.lang.Long.toHexString(modifier)})")
             return null
         }
 
