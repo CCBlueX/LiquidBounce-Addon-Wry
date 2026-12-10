@@ -17,7 +17,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGDataProvider, CGEvent, CGImage, CGImageByteOrderInfo, CGScrollEventUnit};
 use objc2_foundation::{NSDictionary, NSError, NSNotFound, NSNotificationCenter, NSNumber, NSObject, NSPoint, NSProcessInfo,
     NSRange, NSRect, NSSize, NSString};
-use objc2_io_surface::{IOSurface, IOSurfacePropertyKey, IOSurfacePropertyKeyBytesPerElement,
+use objc2_io_surface::{IOSurface, IOSurfaceLockOptions, IOSurfacePropertyKey, IOSurfacePropertyKeyBytesPerElement,
     IOSurfacePropertyKeyHeight, IOSurfacePropertyKeyPixelFormat, IOSurfacePropertyKeyWidth, IOSurfaceRef};
 use objc2_metal::{MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLLoadAction,
     MTLPixelFormat, MTLRenderPassDescriptor, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage};
@@ -91,6 +91,7 @@ pub struct Browser {
     last_frame: Option<Instant>,
     last_url: String,
     gpu: Option<(Device, Queue)>,
+    gpu_frames: bool,
     layers: Option<Layers>,
     snapshot: Rc<RefCell<Snapshot>>,
     buttons: u32,
@@ -170,6 +171,24 @@ impl Layers {
         }
     }
 
+    /// Copies what was drawn into memory, turned the right way up.
+    fn read(&self, slot: &mut PixelSlot, width: u32, height: u32) {
+        let surface: &IOSurfaceRef = unsafe { &*(Retained::as_ptr(&self.surface) as *const IOSurfaceRef) };
+        let mut data = slot.buffer();
+        data.clear();
+        let stride = unsafe {
+            surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut());
+            let stride = surface.bytes_per_row();
+            let rows = std::slice::from_raw_parts(surface.base_address().as_ptr() as *const u8, stride * height as usize);
+            for row in rows.chunks_exact(stride).rev() {
+                data.extend_from_slice(row);
+            }
+            surface.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut());
+            stride
+        };
+        slot.put(Pixels { data, width, height, stride: stride as u32, bgra: true });
+    }
+
     fn surface_id(&self) -> i64 {
         Retained::as_ptr(&self.surface) as i64
     }
@@ -189,8 +208,8 @@ fn has_content(layer: &CALayer) -> bool {
 }
 
 impl Browser {
-    pub fn create(id: BrowserId, options: &BrowserOptions, gpu: Option<(Device, Queue)>, mtm: MainThreadMarker)
-        -> engine::Result<Self> {
+    pub fn create(id: BrowserId, options: &BrowserOptions, gpu: Option<(Device, Queue)>, gpu_frames: bool,
+        mtm: MainThreadMarker) -> engine::Result<Self> {
         let (width, height) = (options.width, options.height);
         // On screen for WebKit, which stops pages nobody could see, but invisible and click-through for the player
         let top = NSScreen::mainScreen(mtm).map_or(height as f64, |screen| screen.frame().size.height);
@@ -237,6 +256,7 @@ impl Browser {
             last_frame: None,
             last_url: String::new(),
             gpu,
+            gpu_frames,
             layers: None,
             snapshot: Rc::default(),
             buttons: 0,
@@ -266,7 +286,9 @@ impl Browser {
         self.follow_layer();
         match &mut self.layers {
             Some(layers) => {
-                layers.render(self.width, self.height);
+                if layers.render(self.width, self.height) && !self.gpu_frames {
+                    layers.read(&mut self.snapshot.borrow_mut().pixels, self.width, self.height);
+                }
             }
             None if self.gpu.is_none() => self.request_snapshot(mtm),
             None => {}
@@ -297,9 +319,10 @@ impl Browser {
     }
 
     pub fn use_memory_frames(&mut self) {
-        self.gpu = None;
-        if let Some(old) = self.layers.take() {
-            gone(old.surface_id());
+        self.gpu_frames = false;
+        if let Some(layers) = &self.layers {
+            gone(layers.surface_id());
+            layers.read(&mut self.snapshot.borrow_mut().pixels, self.width, self.height);
         }
     }
 
@@ -330,7 +353,7 @@ impl Browser {
     }
 
     pub fn take_frame(&mut self) -> Option<Frame> {
-        if let Some(layers) = self.layers.as_mut().filter(|layers| layers.fresh) {
+        if let Some(layers) = self.layers.as_mut().filter(|layers| self.gpu_frames && layers.fresh) {
             layers.fresh = false;
             return Some(Frame::IoSurface { surface: layers.surface_id(), width: self.width, height: self.height });
         }

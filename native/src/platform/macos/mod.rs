@@ -1,7 +1,8 @@
 //! macOS: WKWebViews through Wry, on the main thread, which is the game's render thread.
 //!
 //! WebKit hands the page to this process as a tree of layers (its remote layer tree), which CARenderer draws into
-//! an IOSurface the game binds. Where that doesn't work, pages are copied out with `takeSnapshot`.
+//! an IOSurface the game binds, or that is copied into memory. Where that doesn't work, pages are copied out with
+//! `takeSnapshot`.
 
 mod browser;
 mod navigation;
@@ -92,8 +93,8 @@ impl engine::Engine for Engine {
     }
 
     fn open(&mut self, id: BrowserId, options: BrowserOptions) -> engine::Result<()> {
-        let gpu = self.gpu_frames.then(|| (self.device.clone().unwrap(), self.queue.clone().unwrap()));
-        let browser = Browser::create(id, &options, gpu, self.mtm)?;
+        let gpu = self.device.clone().zip(self.queue.clone());
+        let browser = Browser::create(id, &options, gpu, self.gpu_frames, self.mtm)?;
         self.browsers.insert(id, browser);
         Ok(())
     }
