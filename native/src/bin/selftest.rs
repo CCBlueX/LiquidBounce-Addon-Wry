@@ -440,6 +440,18 @@ fn main() {
         move |e| e.kind == EventKind::Loaded && e.browser == incognito);
     test.frame(incognito, 320, 240);
     test.engine.close_browser(incognito);
+
+    if gpu_frames && cfg!(not(target_os = "linux")) {
+        test.engine.use_memory_frames();
+        test.engine.navigate(browser, format!("{base}/"));
+        let started = Instant::now();
+        let mut in_memory = false;
+        while !in_memory && started.elapsed() < Duration::from_secs(10) {
+            in_memory = matches!(test.engine.take_frame(browser), Some(Frame::Pixels { .. }));
+            test.pump();
+        }
+        test.check(in_memory, "frames come through memory once the game can't import them");
+    }
     test.engine.close_browser(browser);
 
     let started = Instant::now();
