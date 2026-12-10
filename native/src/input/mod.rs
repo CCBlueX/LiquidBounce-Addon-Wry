@@ -1,5 +1,7 @@
 pub mod keys;
 
+use keys::KeyInfo;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MouseButton {
     Left,
@@ -38,4 +40,24 @@ impl Key {
         }
         char::from_u32(self.keycode as u32).filter(|c| !c.is_control())
     }
+
+    pub fn stroke(&self) -> Option<Stroke> {
+        if self.typed_character().is_some() {
+            return None;
+        }
+        let physical = keys::lookup(self.scancode);
+        match char::from_u32(self.keycode as u32).filter(|c| c.is_ascii_graphic()) {
+            Some(letter) if physical.is_none_or(|info| info.key.is_empty()) => {
+                let us = keys::by_keysym(letter.to_ascii_lowercase() as u32).or(physical);
+                Some(Stroke::Letter { letter, us, physical })
+            }
+            _ => physical.map(Stroke::Named),
+        }
+    }
+}
+
+pub enum Stroke {
+    // Shortcuts follow the layout: the letter the key types, not where it sits
+    Letter { letter: char, us: Option<&'static KeyInfo>, physical: Option<&'static KeyInfo> },
+    Named(&'static KeyInfo),
 }

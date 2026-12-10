@@ -4,8 +4,7 @@ use super::{State, WINDOW_CLASS};
 use crate::engine::{self, BrowserId, BrowserOptions, Error};
 use crate::event::{Event, EventKind, push, push_event};
 use crate::frame::Pixels;
-use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
-use crate::input::keys;
+use crate::input::{Key, MouseButton, Pointer, Stroke, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::page;
 use log::warn;
 use serde_json::json;
@@ -483,21 +482,17 @@ impl Browser {
 
     /// Keys go through the DevTools protocol, which reaches the page without its window having focus.
     pub fn key(&self, key: &Key) {
-        if key.typed_character().is_some() {
-            return;
-        }
-        let by_scancode = keys::lookup(key.scancode);
-        // Shortcuts follow the layout: the letter the key types, not where it sits
-        let (vk, code, name) = match char::from_u32(key.keycode as u32).filter(|c| c.is_ascii_graphic()) {
-            Some(c) if by_scancode.is_none_or(|info| info.key.is_empty()) => {
-                let info = keys::by_keysym(c.to_ascii_lowercase() as u32).or(by_scancode);
-                let vk = if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() as u32 } else { info.map_or(0, |i| i.vk) };
-                (vk, by_scancode.or(info).map_or("", |i| i.code), c.to_string())
+        let (vk, code, name) = match key.stroke() {
+            Some(Stroke::Letter { letter, us, physical }) => {
+                let vk = if letter.is_ascii_alphanumeric() {
+                    letter.to_ascii_uppercase() as u32
+                } else {
+                    us.map_or(0, |info| info.vk)
+                };
+                (vk, physical.or(us).map_or("", |info| info.code), letter.to_string())
             }
-            _ => match by_scancode {
-                Some(info) => (info.vk, info.code, info.key.to_string()),
-                None => return,
-            },
+            Some(Stroke::Named(info)) => (info.vk, info.code, info.key.to_string()),
+            None => return,
         };
         let mut modifiers = 0;
         if key.modifiers & MOD_ALT != 0 {
