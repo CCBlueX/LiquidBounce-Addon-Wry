@@ -138,9 +138,11 @@ jobs:
         run: |
           set -euo pipefail
           JAR=$(find build/libs -name '*.jar' -not -name '*-sources.jar' | head -n1)
-          unzip -l "$JAR" | grep 'natives/'
-          [ "$(unzip -l "$JAR" | grep -c 'natives/.*liquidbounce_wry')" = "$(find natives -name '*liquidbounce_wry*' | wc -l)" ]
-          unzip -l "$JAR" | grep -q 'natives/THIRD-PARTY-LICENSES.txt'
+          NATIVE=$(find native/build/libs -name '*.jar' | head -n1)
+          unzip -l "$JAR" | grep -q "META-INF/jars/$(basename "$NATIVE")"
+          unzip -l "$NATIVE" | grep 'natives/'
+          [ "$(unzip -l "$NATIVE" | grep -c 'natives/.*liquidbounce_wry')" = "$(find natives -name '*liquidbounce_wry*' | wc -l)" ]
+          unzip -l "$NATIVE" | grep -q 'natives/THIRD-PARTY-LICENSES.txt'
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7

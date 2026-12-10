@@ -43,7 +43,7 @@ internal class WryBrowser(
     inputAcceptor: InputAcceptor? = null
 ) : Browser, InputHandler {
 
-    internal val id = backend.nextBrowserId()
+    internal val id = WryNative.nextBrowserId()
 
     private val logger = LogManager.getLogger("LiquidBounce/WryBrowser/${System.identityHashCode(this)}")
 

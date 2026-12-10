@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "liquidbounce-wry-native",
+  "version": "${version}",
+  "name": "LiquidBounce Wry Native",
+  "description": "The native library of LiquidBounce Wry, which runs the web views.",
+  "authors": [
+    "CCBlueX"
+  ],
+  "contact": {
+    "sources": "https://github.com/CCBlueX/LiquidBounce-Addon-Wry"
+  },
+  "license": "GPL-3.0-or-later",
+  "environment": "client"
+}
