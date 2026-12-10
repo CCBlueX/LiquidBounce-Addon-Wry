@@ -8,7 +8,6 @@ mod navigation;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::frame::Frame;
-use crate::input::{Key, Pointer};
 use log::info;
 use browser::Browser;
 use objc2::rc::Retained;
@@ -30,13 +29,13 @@ pub struct Engine {
     device: Option<Retained<ProtocolObject<dyn MTLDevice>>>,
     queue: Option<Retained<ProtocolObject<dyn MTLCommandQueue>>>,
     browsers: HashMap<BrowserId, Browser>,
-    next_id: BrowserId,
 }
 
-impl Engine {
-    pub fn start(options: StartOptions) -> engine::Result<Self> {
-        let mtm = MainThreadMarker::new()
-            .ok_or(Error::NotMainThread)?;
+impl engine::Engine for Engine {
+    type Browser = Browser;
+
+    fn start(options: StartOptions) -> engine::Result<Self> {
+        let mtm = MainThreadMarker::new().ok_or(Error::NotMainThread)?;
 
         // WebKit then sends the page as layers into this process instead of showing it through the window server.
         // The registration domain is never written to disk.
@@ -53,17 +52,17 @@ impl Engine {
             info!("Rendering pages on {}", device.name());
         }
         let gpu_frames = options.gpu_frames && queue.is_some();
-        Ok(Self { mtm, gpu_frames, device, queue, browsers: HashMap::new(), next_id: 0 })
+        Ok(Self { mtm, gpu_frames, device, queue, browsers: HashMap::new() })
     }
 
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         for (_, browser) in self.browsers.drain() {
             browser.close();
         }
     }
 
     /// Lets WebKit do its work on the main run loop, then draws what changed.
-    pub fn update(&mut self) {
+    fn update(&mut self) {
         if self.browsers.is_empty() {
             return;
         }
@@ -84,7 +83,7 @@ impl Engine {
         }
     }
 
-    pub fn use_memory_frames(&mut self) -> bool {
+    fn use_memory_frames(&mut self) -> bool {
         self.gpu_frames = false;
         for browser in self.browsers.values_mut() {
             browser.use_memory_frames();
@@ -92,87 +91,27 @@ impl Engine {
         true
     }
 
-    pub fn create_browser(&mut self, options: BrowserOptions) -> engine::Result<BrowserId> {
-        self.next_id += 1;
-        let id = self.next_id;
+    fn open(&mut self, id: BrowserId, options: BrowserOptions) -> engine::Result<()> {
         let gpu = self.gpu_frames.then(|| (self.device.clone().unwrap(), self.queue.clone().unwrap()));
         let browser = Browser::create(id, &options, gpu, self.mtm)?;
         self.browsers.insert(id, browser);
-        Ok(id)
+        Ok(())
     }
 
-    pub fn close_browser(&mut self, id: BrowserId) {
+    fn close(&mut self, id: BrowserId) {
         if let Some(browser) = self.browsers.remove(&id) {
             browser.close();
         }
     }
 
-    fn browser(&mut self, id: BrowserId) -> Option<&mut Browser> {
-        self.browsers.get_mut(&id)
-    }
-
-    pub fn navigate(&mut self, id: BrowserId, url: String) {
-        if let Some(browser) = self.browser(id) {
-            browser.navigate(&url);
+    fn with_browser(&mut self, id: BrowserId, task: impl FnOnce(&mut Browser) + Send + 'static) {
+        if let Some(browser) = self.browsers.get_mut(&id) {
+            task(browser);
         }
     }
 
-    pub fn reload(&mut self, id: BrowserId, ignore_cache: bool) {
-        if let Some(browser) = self.browser(id) {
-            browser.reload(ignore_cache);
-        }
-    }
-
-    pub fn go_back(&mut self, id: BrowserId) {
-        if let Some(browser) = self.browser(id) {
-            browser.go_back();
-        }
-    }
-
-    pub fn go_forward(&mut self, id: BrowserId) {
-        if let Some(browser) = self.browser(id) {
-            browser.go_forward();
-        }
-    }
-
-    pub fn resize(&mut self, id: BrowserId, width: u32, height: u32, zoom: f64) {
-        if let Some(browser) = self.browser(id) {
-            browser.resize(width, height, zoom);
-        }
-    }
-
-    pub fn set_fps(&mut self, id: BrowserId, fps: u32) {
-        if let Some(browser) = self.browser(id) {
-            browser.fps = fps.max(1);
-        }
-    }
-
-    pub fn pointer(&mut self, id: BrowserId, x: f64, y: f64, pointer: Pointer) {
-        if let Some(browser) = self.browser(id) {
-            browser.pointer(x, y, pointer);
-        }
-    }
-
-    pub fn focus(&mut self, id: BrowserId) {
-        if let Some(browser) = self.browser(id) {
-            browser.focus();
-        }
-    }
-
-    pub fn key(&mut self, id: BrowserId, key: Key) {
-        if let Some(browser) = self.browser(id) {
-            browser.key(&key);
-        }
-    }
-
-    pub fn text(&mut self, id: BrowserId, text: String) {
-        if let Some(browser) = self.browser(id) {
-            browser.text(&text);
-        }
-    }
-
-    pub fn take_frame(&mut self, id: BrowserId) -> Option<Frame> {
-        self.browser(id)?.take_frame()
+    fn take_frame(&mut self, id: BrowserId) -> Option<Frame> {
+        self.browsers.get_mut(&id)?.take_frame()
     }
 }
 

@@ -37,6 +37,10 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     internal var gpuImporter: FrameImporter? = null
         private set
 
+    private var lastBrowserId = 0L
+
+    internal fun nextBrowserId() = ++lastBrowserId
+
     override fun makeDependenciesAvailable(taskManager: TaskManager, whenAvailable: () -> Unit) {
         WryNative.missingDependency?.let {
             ErrorHandler.fatal(

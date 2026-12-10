@@ -1,7 +1,7 @@
 //! One page: Wry's WebView2 on a composition controller, the visual it draws into, and the capture of that visual.
 
 use super::{State, WINDOW_CLASS};
-use crate::engine::{self, BrowserId, BrowserOptions, Error};
+use crate::engine::{self, Browser as _, BrowserId, BrowserOptions, Error};
 use crate::event::{Event, EventKind, push, push_event};
 use crate::frame::Pixels;
 use crate::input::{Key, MouseButton, Pointer, Stroke, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
@@ -17,6 +17,7 @@ use webview2_com::*;
 use windows::core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::UI::Composition::{ContainerVisual, Visual};
 use windows::Win32::Foundation::*;
@@ -50,6 +51,7 @@ pub struct Browser {
     root: ContainerVisual,
     webview: WebView,
     composition: ICoreWebView2CompositionController,
+    capture_device: IDirect3DDevice,
     capture: Option<Capture>,
     targets: Arc<Mutex<Targets>>,
     /// Mouse buttons held, as WebView2's virtual keys.
@@ -262,7 +264,7 @@ fn error_text(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
 }
 
 impl Browser {
-    pub fn create(id: BrowserId, options: &BrowserOptions, state: &mut State) -> engine::Result<Self> {
+    pub(super) fn create(id: BrowserId, options: &BrowserOptions, state: &mut State) -> engine::Result<Self> {
         let (width, height) = (options.width, options.height);
         let window = unsafe {
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WINDOW_CLASS, PCWSTR::null(), WS_POPUP, 0, 0,
@@ -301,7 +303,6 @@ impl Browser {
                 controller3.SetRasterizationScale(1.0).ok();
             }
         }
-        webview.zoom(options.zoom).ok();
 
         let targets = Arc::new(Mutex::new(Targets {
             id,
@@ -317,11 +318,14 @@ impl Browser {
             staging: None,
             query: None,
         }));
-        let mut browser = Self { id, window, root, webview, composition, capture: None, targets, buttons: 0 };
+        let capture_device = state.capture_device.clone();
+        let mut browser =
+            Self { id, window, root, webview, composition, capture_device, capture: None, targets, buttons: 0 };
         browser.connect()?;
         browser.cdp("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }));
+        browser.zoom(options.zoom);
         browser.navigate(&options.url);
-        browser.capture = Some(browser.start_capture(state)?);
+        browser.capture = Some(browser.start_capture()?);
         Ok(browser)
     }
 
@@ -368,9 +372,9 @@ impl Browser {
         Ok(())
     }
 
-    fn start_capture(&self, state: &State) -> windows::core::Result<Capture> {
+    fn start_capture(&self) -> windows::core::Result<Capture> {
         let item = GraphicsCaptureItem::CreateFromVisual(&self.root.cast::<Visual>()?)?;
-        let pool = Direct3D11CaptureFramePool::Create(&state.capture_device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2,
+        let pool = Direct3D11CaptureFramePool::Create(&self.capture_device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2,
             item.Size()?)?;
         let session = pool.CreateCaptureSession(&item)?;
         session.SetIsCursorCaptureEnabled(false).ok();
@@ -400,38 +404,6 @@ impl Browser {
         }
     }
 
-    pub fn navigate(&self, url: &str) {
-        self.webview.load_url(url).ok();
-    }
-
-    pub fn reload(&self, ignore_cache: bool) {
-        if ignore_cache {
-            self.cdp("Page.reload", json!({ "ignoreCache": true }));
-        } else {
-            self.webview.reload().ok();
-        }
-    }
-
-    pub fn go_back(&self) {
-        self.webview.go_back().ok();
-    }
-
-    pub fn go_forward(&self) {
-        self.webview.go_forward().ok();
-    }
-
-    pub fn resize(&mut self, width: u32, height: u32, zoom: f64, state: &State) {
-        self.capture = None;
-        self.targets.lock().unwrap().resize(width, height);
-        self.root.SetSize(Vector2 { X: width as f32, Y: height as f32 }).ok();
-        self.webview.set_bounds(bounds(width, height)).ok();
-        self.webview.zoom(zoom).ok();
-        match self.start_capture(state) {
-            Ok(capture) => self.capture = Some(capture),
-            Err(error) => warn!("The page can't be captured at {width}x{height}: {}", Error::from(error)),
-        }
-    }
-
     pub fn use_memory_frames(&self) {
         let mut targets = self.targets.lock().unwrap();
         targets.gpu_frames = false;
@@ -445,11 +417,41 @@ impl Browser {
         }
     }
 
-    pub fn set_fps(&self, fps: u32) {
+    pub fn close(mut self) {
+        self.capture = None;
+        let handles: Vec<i64> = self.targets.lock().unwrap().ring.iter().map(|shared| shared.handle.0 as i64).collect();
+        gone(&handles);
+        let window = self.window;
+        drop(self);
+        unsafe { DestroyWindow(window).ok() };
+    }
+}
+
+impl engine::Browser for Browser {
+    fn webview(&self) -> &WebView {
+        &self.webview
+    }
+
+    fn reload_from_origin(&self) {
+        self.cdp("Page.reload", json!({ "ignoreCache": true }));
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        self.capture = None;
+        self.targets.lock().unwrap().resize(width, height);
+        self.root.SetSize(Vector2 { X: width as f32, Y: height as f32 }).ok();
+        self.webview.set_bounds(bounds(width, height)).ok();
+        match self.start_capture() {
+            Ok(capture) => self.capture = Some(capture),
+            Err(error) => warn!("The page can't be captured at {width}x{height}: {}", Error::from(error)),
+        }
+    }
+
+    fn set_fps(&mut self, fps: u32) {
         self.targets.lock().unwrap().fps = fps;
     }
 
-    pub fn pointer(&mut self, x: f64, y: f64, pointer: Pointer) {
+    fn pointer(&mut self, x: f64, y: f64, pointer: Pointer) {
         let point = POINT { x: x as i32, y: y as i32 };
         let (kind, data) = match pointer {
             Pointer::Move => (COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE, 0),
@@ -480,8 +482,11 @@ impl Browser {
         }
     }
 
+    // The page is told it has focus once, see Browser::create
+    fn focus(&self) {}
+
     /// Keys go through the DevTools protocol, which reaches the page without its window having focus.
-    pub fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) {
         let (vk, code, name) = match key.stroke() {
             Some(Stroke::Letter { letter, us, physical }) => {
                 let vk = if letter.is_ascii_alphanumeric() {
@@ -525,16 +530,7 @@ impl Browser {
         self.cdp("Input.dispatchKeyEvent", params);
     }
 
-    pub fn text(&self, text: &str) {
+    fn text(&self, text: &str) {
         self.cdp("Input.insertText", json!({ "text": text }));
-    }
-
-    pub fn close(mut self) {
-        self.capture = None;
-        let handles: Vec<i64> = self.targets.lock().unwrap().ring.iter().map(|shared| shared.handle.0 as i64).collect();
-        gone(&handles);
-        let window = self.window;
-        drop(self);
-        unsafe { DestroyWindow(window).ok() };
     }
 }

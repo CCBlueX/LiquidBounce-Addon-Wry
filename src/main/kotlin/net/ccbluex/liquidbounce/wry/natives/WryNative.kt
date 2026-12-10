@@ -135,7 +135,15 @@ internal object WryNative {
 
     @JvmStatic
     @Suppress("LongParameterList")
-    external fun createBrowser(url: String, width: Int, height: Int, zoom: Double, incognito: Boolean, fps: Int): Long
+    external fun createBrowser(
+        id: Long,
+        url: String,
+        width: Int,
+        height: Int,
+        zoom: Double,
+        incognito: Boolean,
+        fps: Int
+    )
 
     @JvmStatic
     external fun closeBrowser(id: Long)

@@ -1,7 +1,7 @@
 //! One page: an invisible window with Wry's WKWebView, and the ways its frames reach the game.
 
 use super::navigation::NavigationDelegate;
-use crate::engine::{self, BrowserId, BrowserOptions, Error};
+use crate::engine::{self, Browser as _, BrowserId, BrowserOptions, Error};
 use crate::event::{Event, EventKind, push, push_event};
 use crate::frame::{Frame, PixelSlot, Pixels};
 use crate::input::{keys, Key, MouseButton, Pointer, Stroke, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
@@ -29,7 +29,8 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use wry::raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
-use wry::{WebViewBuilder, WebViewExtMacOS};
+use wry::dpi::{LogicalPosition, LogicalSize};
+use wry::{Rect, WebView, WebViewBuilder, WebViewExtMacOS};
 
 define_class!(
     // Reports itself as the key window so WebKit shows focus and takes keys, without taking it from the game
@@ -81,18 +82,22 @@ struct Snapshot {
 pub struct Browser {
     id: BrowserId,
     window: Retained<PageWindow>,
-    webview: wry::WebView,
+    webview: WebView,
     wk: Retained<WKWebView>,
     _delegate: Retained<NavigationDelegate>,
     width: u32,
     height: u32,
-    pub fps: u32,
+    fps: u32,
     last_frame: Option<Instant>,
     last_url: String,
     gpu: Option<(Device, Queue)>,
     layers: Option<Layers>,
     snapshot: Rc<RefCell<Snapshot>>,
     buttons: u32,
+}
+
+fn bounds(width: u32, height: u32) -> Rect {
+    Rect { position: LogicalPosition::new(0, 0).into(), size: LogicalSize::new(width, height).into() }
 }
 
 fn io_surface(width: u32, height: u32) -> Option<Retained<IOSurface>> {
@@ -201,22 +206,12 @@ impl Browser {
 
         let content = window.contentView().ok_or(Error::NoContentView)?;
         let parent = AppKitParent(NonNull::new(Retained::as_ptr(&content) as *mut c_void).unwrap());
-        let webview = WebViewBuilder::new()
-            .with_url(&options.url)
-            .with_transparent(true)
-            .with_incognito(options.incognito)
+        let webview = page::configure(WebViewBuilder::new(), id, options)
             // The first click would otherwise only activate the window, which never becomes key
             .with_accept_first_mouse(true)
-            .with_initialization_script(page::INIT_SCRIPT)
-            .with_ipc_handler(move |request| page::dispatch(id, request.body()))
-            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .with_bounds(wry::Rect {
-                position: wry::dpi::LogicalPosition::new(0, 0).into(),
-                size: wry::dpi::LogicalSize::new(width, height).into(),
-            })
+            .with_bounds(bounds(width, height))
             .build_as_child(&parent)?;
         let wk: Retained<WKWebView> = Retained::into_super(webview.webview());
-        unsafe { wk.setPageZoom(options.zoom) };
 
         // WebKit only hovers and moves the mouse in pages it thinks are active: those of the key window's first
         // responder. The window reports itself as key; WebKit is told so once, as it never becomes key for real.
@@ -230,7 +225,7 @@ impl Browser {
         let delegate = NavigationDelegate::new(id, inner, mtm);
         unsafe { wk.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
 
-        Ok(Self {
+        let browser = Self {
             id,
             window,
             webview,
@@ -245,7 +240,10 @@ impl Browser {
             layers: None,
             snapshot: Rc::default(),
             buttons: 0,
-        })
+        };
+        browser.zoom(options.zoom);
+        browser.navigate(&options.url);
+        Ok(browser)
     }
 
     pub fn is_due(&self) -> bool {
@@ -340,47 +338,6 @@ impl Browser {
         self.snapshot.borrow_mut().pixels.take()
     }
 
-    pub fn navigate(&self, url: &str) {
-        self.webview.load_url(url).ok();
-    }
-
-    pub fn reload(&self, ignore_cache: bool) {
-        unsafe {
-            if ignore_cache {
-                self.wk.reloadFromOrigin();
-            } else {
-                self.wk.reload();
-            }
-        }
-    }
-
-    pub fn go_back(&self) {
-        unsafe { self.wk.goBack() };
-    }
-
-    pub fn go_forward(&self) {
-        unsafe { self.wk.goForward() };
-    }
-
-    pub fn resize(&mut self, width: u32, height: u32, zoom: f64) {
-        self.width = width;
-        self.height = height;
-        let frame = self.window.frame();
-        let top = frame.origin.y + frame.size.height;
-        self.window.setFrame_display(
-            NSRect::new(NSPoint::new(frame.origin.x, top - height as f64), NSSize::new(width as f64, height as f64)),
-            false);
-        self.webview.set_bounds(wry::Rect {
-            position: wry::dpi::LogicalPosition::new(0, 0).into(),
-            size: wry::dpi::LogicalSize::new(width, height).into(),
-        }).ok();
-        unsafe { self.wk.setPageZoom(zoom) };
-
-        if let Some(old) = self.layers.take() {
-            gone(old.surface_id());
-        }
-    }
-
     fn modifier_flags(modifiers: i32) -> NSEventModifierFlags {
         let mut flags = NSEventModifierFlags::empty();
         if modifiers & MOD_SHIFT != 0 {
@@ -409,8 +366,45 @@ impl Browser {
         NSProcessInfo::processInfo().systemUptime()
     }
 
+    pub fn close(self) {
+        if let Some(layers) = &self.layers {
+            gone(layers.surface_id());
+        }
+        drop(self.webview);
+        self.window.close();
+    }
+}
+
+impl engine::Browser for Browser {
+    fn webview(&self) -> &WebView {
+        &self.webview
+    }
+
+    fn reload_from_origin(&self) {
+        unsafe { self.wk.reloadFromOrigin() };
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        self.width = width;
+        self.height = height;
+        let frame = self.window.frame();
+        let top = frame.origin.y + frame.size.height;
+        self.window.setFrame_display(
+            NSRect::new(NSPoint::new(frame.origin.x, top - height as f64), NSSize::new(width as f64, height as f64)),
+            false);
+        self.webview.set_bounds(bounds(width, height)).ok();
+
+        if let Some(old) = self.layers.take() {
+            gone(old.surface_id());
+        }
+    }
+
+    fn set_fps(&mut self, fps: u32) {
+        self.fps = fps.max(1);
+    }
+
     /// Mouse events go straight to the view under the point, the window server never sends this window any.
-    pub fn pointer(&mut self, x: f64, y: f64, pointer: Pointer) {
+    fn pointer(&mut self, x: f64, y: f64, pointer: Pointer) {
         let Some(content) = self.window.contentView() else { return };
         let location = NSPoint::new(x, self.height as f64 - y);
         let target: Retained<NSView> = content.hitTest(location).unwrap_or(content);
@@ -479,14 +473,14 @@ impl Browser {
         }
     }
 
-    pub fn focus(&self) {
+    fn focus(&self) {
         let responder: &NSResponder = &self.wk;
         if self.window.firstResponder().as_deref() != Some(responder) {
             self.window.makeFirstResponder(Some(responder));
         }
     }
 
-    pub fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) {
         let (mac, characters) = match key.stroke() {
             Some(Stroke::Letter { letter, us, .. }) =>
                 (us.map_or(0, |info| info.mac), letter.to_ascii_lowercase().to_string()),
@@ -536,18 +530,10 @@ impl Browser {
         }
     }
 
-    pub fn text(&self, text: &str) {
+    fn text(&self, text: &str) {
         let text = NSString::from_str(text);
         let range = NSRange::new(NSNotFound as usize, 0);
         let _: () = unsafe { msg_send![&*self.wk, insertText: &*text, replacementRange: range] };
-    }
-
-    pub fn close(self) {
-        if let Some(layers) = &self.layers {
-            gone(layers.surface_id());
-        }
-        drop(self.webview);
-        self.window.close();
     }
 }
 

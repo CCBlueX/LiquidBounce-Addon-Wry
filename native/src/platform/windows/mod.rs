@@ -6,7 +6,6 @@ mod browser;
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::event::{EventKind, push_event};
 use crate::frame::{Frame, PixelSlot};
-use crate::input::{Key, Pointer};
 use log::{info, warn};
 use browser::Browser;
 use std::cell::RefCell;
@@ -68,11 +67,12 @@ pub struct Engine {
     queue: DispatcherQueue,
     thread: Option<std::thread::JoinHandle<()>>,
     slots: Slots,
-    next_id: BrowserId,
 }
 
-impl Engine {
-    pub fn start(options: StartOptions) -> engine::Result<Self> {
+impl engine::Engine for Engine {
+    type Browser = Browser;
+
+    fn start(options: StartOptions) -> engine::Result<Self> {
         let mut version = PWSTR::null();
         if unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.is_err() || version.is_null() {
             return Err(Error::NoRuntime);
@@ -86,37 +86,10 @@ impl Engine {
             .name("wry-webview2".into())
             .spawn(move || run(options, thread_slots, ready_tx))?;
         let queue = ready_rx.recv_timeout(Duration::from_secs(30)).map_err(|_| Error::StartTimeout("WebView2"))??;
-        Ok(Self { queue, thread: Some(thread), slots, next_id: 0 })
+        Ok(Self { queue, thread: Some(thread), slots })
     }
 
-    /// Runs `task` on the WebView2 thread.
-    fn run(&self, task: impl FnOnce(&mut State) + Send + 'static) {
-        let task = Mutex::new(Some(task));
-        let handler = DispatcherQueueHandler::new(move || {
-            if let Some(task) = task.lock().unwrap().take() {
-                STATE.with(|state| {
-                    if let Some(state) = state.borrow_mut().as_mut() {
-                        task(state);
-                    }
-                });
-            }
-            Ok(())
-        });
-        if !self.queue.TryEnqueue(&handler).unwrap_or(false) {
-            warn!("The WebView2 thread is gone");
-        }
-    }
-
-    fn with_browser(&self, id: BrowserId, task: impl FnOnce(&mut Browser, &mut State) + Send + 'static) {
-        self.run(move |state| {
-            if let Some(mut browser) = state.browsers.remove(&id) {
-                task(&mut browser, state);
-                state.browsers.insert(id, browser);
-            }
-        });
-    }
-
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         let (done_tx, done_rx) = mpsc::channel();
         self.run(move |state| {
             for (_, browser) in state.browsers.drain() {
@@ -135,9 +108,7 @@ impl Engine {
         self.slots.lock().unwrap().clear();
     }
 
-    pub fn update(&mut self) {}
-
-    pub fn use_memory_frames(&mut self) -> bool {
+    fn use_memory_frames(&mut self) -> bool {
         self.run(|state| {
             state.gpu_frames = false;
             for browser in state.browsers.values() {
@@ -147,9 +118,7 @@ impl Engine {
         true
     }
 
-    pub fn create_browser(&mut self, options: BrowserOptions) -> engine::Result<BrowserId> {
-        self.next_id += 1;
-        let id = self.next_id;
+    fn open(&mut self, id: BrowserId, options: BrowserOptions) -> engine::Result<()> {
         self.slots.lock().unwrap().insert(id, Slot::default());
         self.run(move |state| {
             match Browser::create(id, &options, state) {
@@ -159,10 +128,10 @@ impl Engine {
                 Err(error) => push_event(id, EventKind::Failed, -1, options.url, error.to_string()),
             }
         });
-        Ok(id)
+        Ok(())
     }
 
-    pub fn close_browser(&mut self, id: BrowserId) {
+    fn close(&mut self, id: BrowserId) {
         self.run(move |state| {
             if let Some(browser) = state.browsers.remove(&id) {
                 browser.close();
@@ -171,47 +140,15 @@ impl Engine {
         });
     }
 
-    pub fn navigate(&mut self, id: BrowserId, url: String) {
-        self.with_browser(id, move |browser, _| browser.navigate(&url));
+    fn with_browser(&mut self, id: BrowserId, task: impl FnOnce(&mut Browser) + Send + 'static) {
+        self.run(move |state| {
+            if let Some(browser) = state.browsers.get_mut(&id) {
+                task(browser);
+            }
+        });
     }
 
-    pub fn reload(&mut self, id: BrowserId, ignore_cache: bool) {
-        self.with_browser(id, move |browser, _| browser.reload(ignore_cache));
-    }
-
-    pub fn go_back(&mut self, id: BrowserId) {
-        self.with_browser(id, |browser, _| browser.go_back());
-    }
-
-    pub fn go_forward(&mut self, id: BrowserId) {
-        self.with_browser(id, |browser, _| browser.go_forward());
-    }
-
-    pub fn resize(&mut self, id: BrowserId, width: u32, height: u32, zoom: f64) {
-        self.with_browser(id, move |browser, state| browser.resize(width, height, zoom, state));
-    }
-
-    pub fn set_fps(&mut self, id: BrowserId, fps: u32) {
-        self.with_browser(id, move |browser, _| browser.set_fps(fps));
-    }
-
-    pub fn pointer(&mut self, id: BrowserId, x: f64, y: f64, pointer: Pointer) {
-        self.with_browser(id, move |browser, _| browser.pointer(x, y, pointer));
-    }
-
-    pub fn focus(&mut self, _id: BrowserId) {
-        // The page is told it has focus once, see Browser::create
-    }
-
-    pub fn key(&mut self, id: BrowserId, key: Key) {
-        self.with_browser(id, move |browser, _| browser.key(&key));
-    }
-
-    pub fn text(&mut self, id: BrowserId, text: String) {
-        self.with_browser(id, move |browser, _| browser.text(&text));
-    }
-
-    pub fn take_frame(&mut self, id: BrowserId) -> Option<Frame> {
+    fn take_frame(&mut self, id: BrowserId) -> Option<Frame> {
         let mut slots = self.slots.lock().unwrap();
         let slot = slots.get_mut(&id)?;
         if let Some(index) = slot.newest.take() {
@@ -219,6 +156,26 @@ impl Engine {
             return Some(Frame::SharedTexture { handle: slot.ring[index], width: slot.width, height: slot.height });
         }
         slot.pixels.take()
+    }
+}
+
+impl Engine {
+    /// Runs `task` on the WebView2 thread.
+    fn run(&self, task: impl FnOnce(&mut State) + Send + 'static) {
+        let task = Mutex::new(Some(task));
+        let handler = DispatcherQueueHandler::new(move || {
+            if let Some(task) = task.lock().unwrap().take() {
+                STATE.with(|state| {
+                    if let Some(state) = state.borrow_mut().as_mut() {
+                        task(state);
+                    }
+                });
+            }
+            Ok(())
+        });
+        if !self.queue.TryEnqueue(&handler).unwrap_or(false) {
+            warn!("The WebView2 thread is gone");
+        }
     }
 }
 
