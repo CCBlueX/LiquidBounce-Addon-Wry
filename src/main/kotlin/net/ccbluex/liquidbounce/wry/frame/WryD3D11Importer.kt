@@ -1,4 +1,4 @@
-package net.ccbluex.liquidbounce.wry
+package net.ccbluex.liquidbounce.wry.frame
 
 import com.mojang.renderpearl.backend.opengl.GlStateManager
 import org.apache.logging.log4j.LogManager

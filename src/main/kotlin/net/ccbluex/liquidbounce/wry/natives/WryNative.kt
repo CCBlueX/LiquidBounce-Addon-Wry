@@ -1,9 +1,9 @@
-package net.ccbluex.liquidbounce.wry
+package net.ccbluex.liquidbounce.wry.natives
 
-import org.lwjgl.system.Platform
-import org.lwjgl.system.linux.DynamicLinkLoader
 import java.io.File
 import java.security.MessageDigest
+import org.lwjgl.system.Platform
+import org.lwjgl.system.linux.DynamicLinkLoader
 
 /**
  * The native library, which runs Wry's web view on its own threads.

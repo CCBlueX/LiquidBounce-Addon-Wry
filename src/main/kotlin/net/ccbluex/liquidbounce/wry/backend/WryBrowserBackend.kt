@@ -1,4 +1,4 @@
-package net.ccbluex.liquidbounce.wry
+package net.ccbluex.liquidbounce.wry.backend
 
 import net.ccbluex.liquidbounce.config.ConfigSystem
 import net.ccbluex.liquidbounce.event.EventListener
@@ -10,6 +10,9 @@ import net.ccbluex.liquidbounce.integration.task.TaskManager
 import net.ccbluex.liquidbounce.utils.client.env
 import net.ccbluex.liquidbounce.utils.client.error.ErrorHandler
 import net.ccbluex.liquidbounce.utils.kotlin.sortedInsert
+import net.ccbluex.liquidbounce.wry.browser.WryBrowser
+import net.ccbluex.liquidbounce.wry.frame.WryGpuImporter
+import net.ccbluex.liquidbounce.wry.natives.WryNative
 import org.apache.logging.log4j.LogManager
 
 private val isBrowserAccelerationDisabled = env("LB_BROWSER_DISABLE_ACCELERATION",

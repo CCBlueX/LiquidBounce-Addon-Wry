@@ -1,4 +1,4 @@
-package net.ccbluex.liquidbounce.wry
+package net.ccbluex.liquidbounce.wry.frame
 
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.api.GpuFormat
@@ -7,6 +7,7 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 import com.mojang.renderpearl.backend.opengl.FrameBufferCache
 import com.mojang.renderpearl.backend.opengl.GlTexture
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
+import net.ccbluex.liquidbounce.wry.natives.WryNative
 import org.apache.logging.log4j.LogManager
 import org.lwjgl.system.Platform
 

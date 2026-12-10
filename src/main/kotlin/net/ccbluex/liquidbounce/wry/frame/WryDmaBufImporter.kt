@@ -1,6 +1,7 @@
-package net.ccbluex.liquidbounce.wry
+package net.ccbluex.liquidbounce.wry.frame
 
 import com.mojang.renderpearl.backend.opengl.GlStateManager
+import java.nio.IntBuffer
 import org.apache.logging.log4j.LogManager
 import org.lwjgl.egl.EGL
 import org.lwjgl.egl.EGL14
@@ -16,7 +17,6 @@ import org.lwjgl.opengl.GL11
 import org.lwjgl.system.JNI
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil
-import java.nio.IntBuffer
 
 /**
  * Brings the dmabufs the web views on Linux draw into straight into textures of the game, through EGL.

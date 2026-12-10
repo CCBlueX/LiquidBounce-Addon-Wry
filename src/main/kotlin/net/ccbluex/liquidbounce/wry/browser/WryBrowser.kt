@@ -1,4 +1,4 @@
-package net.ccbluex.liquidbounce.wry
+package net.ccbluex.liquidbounce.wry.browser
 
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.api.GpuFormat
@@ -17,6 +17,9 @@ import net.ccbluex.liquidbounce.integration.backend.input.InputAcceptor
 import net.ccbluex.liquidbounce.integration.backend.input.InputHandler
 import net.ccbluex.liquidbounce.integration.backend.input.InputListener
 import net.ccbluex.liquidbounce.utils.client.mc
+import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
+import net.ccbluex.liquidbounce.wry.natives.WryEvent
+import net.ccbluex.liquidbounce.wry.natives.WryNative
 import net.minecraft.client.gui.render.TextureSetup
 import org.apache.logging.log4j.LogManager
 import org.joml.component1
