@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
+import java.time.Duration
 
 plugins {
     alias(libs.plugins.fabric.loom)
@@ -53,6 +54,7 @@ loom.runs.named("clientGameTest") {
 
 tasks.named<JavaExec>("runClientGameTest") {
     maxHeapSize = "4G"
+    timeout = Duration.ofMinutes(20)
 }
 
 // Two things to leave alone here:
