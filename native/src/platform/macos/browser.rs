@@ -302,6 +302,13 @@ impl Browser {
         }
     }
 
+    pub fn use_memory_frames(&mut self) {
+        self.gpu = None;
+        if let Some(old) = self.layers.take() {
+            gone(old.surface_id());
+        }
+    }
+
     fn request_snapshot(&mut self, mtm: MainThreadMarker) {
         if self.snapshot.borrow().requested {
             return;

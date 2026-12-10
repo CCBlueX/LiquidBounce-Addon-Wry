@@ -439,6 +439,19 @@ impl Browser {
         }
     }
 
+    pub fn use_memory_frames(&self) {
+        let mut targets = self.targets.lock().unwrap();
+        targets.gpu_frames = false;
+        let handles: Vec<i64> = targets.ring.drain(..).map(|shared| shared.handle.0 as i64).collect();
+        gone(&handles);
+        let mut slots = targets.slots.lock().unwrap();
+        if let Some(slot) = slots.get_mut(&self.id) {
+            slot.ring.clear();
+            slot.newest = None;
+            slot.shown = None;
+        }
+    }
+
     pub fn set_fps(&self, fps: u32) {
         self.targets.lock().unwrap().fps = fps;
     }

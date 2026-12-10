@@ -141,6 +141,16 @@ impl Engine {
 
     pub fn update(&mut self) {}
 
+    pub fn use_memory_frames(&mut self) -> bool {
+        self.run(|state| {
+            state.gpu_frames = false;
+            for browser in state.browsers.values() {
+                browser.use_memory_frames();
+            }
+        });
+        true
+    }
+
     pub fn create_browser(&mut self, options: BrowserOptions) -> engine::Result<BrowserId> {
         self.next_id += 1;
         let id = self.next_id;

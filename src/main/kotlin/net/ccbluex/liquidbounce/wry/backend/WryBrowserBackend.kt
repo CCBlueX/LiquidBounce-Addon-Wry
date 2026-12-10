@@ -110,6 +110,18 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
         }
     }
 
+    internal fun useMemoryFrames() {
+        val importer = gpuImporter ?: return
+        gpuImporter = null
+        browsers.forEach(WryBrowser::dropGpuFrame)
+        importer.close()
+        if (WryNative.useMemoryFrames()) {
+            logger.warn("Pages reach the game through memory from now on")
+        } else {
+            logger.error("Pages can't be shown, start the game with LB_BROWSER_DISABLE_ACCELERATION=true")
+        }
+    }
+
     private fun pollEvents() {
         val events = WryNative.pollEvents() ?: return
         for (event in events) {

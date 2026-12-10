@@ -89,6 +89,12 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_updat
 }
 
 #[no_mangle]
+pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_useMemoryFrames(mut env: JNIEnv, _: JClass)
+    -> jboolean {
+    with_engine(&mut env, |engine, _| Ok(engine.use_memory_frames() as jboolean))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_createBrowser(mut env: JNIEnv, _: JClass, url: JString,
     width: jint, height: jint, zoom: jdouble, incognito: jboolean, fps: jint) -> jlong {
     with_engine(&mut env, |engine, env| {

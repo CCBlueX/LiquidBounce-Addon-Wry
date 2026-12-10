@@ -194,12 +194,19 @@ internal class WryBrowser(
             )
             WryNative.FRAME_DMA_BUF, WryNative.FRAME_SHARED_TEXTURE, WryNative.FRAME_IO_SURFACE -> {
                 val importer = backend.gpuImporter ?: return
-                val texture = importer.texture(frame) ?: return
+                val texture = importer.texture(frame) ?: return backend.useMemoryFrames()
                 shownBuffer = importer.id(frame)
                 shown = BrowserTexture(
                     TextureSetup.singleTexture(texture, sampler), viewport.width, viewport.height, importer.bgra
                 )
             }
+        }
+    }
+
+    internal fun dropGpuFrame() {
+        if (shownBuffer != null) {
+            shown = null
+            shownBuffer = null
         }
     }
 

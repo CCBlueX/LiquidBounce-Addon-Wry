@@ -131,6 +131,9 @@ internal object WryNative {
     external fun update()
 
     @JvmStatic
+    external fun useMemoryFrames(): Boolean
+
+    @JvmStatic
     @Suppress("LongParameterList")
     external fun createBrowser(url: String, width: Int, height: Int, zoom: Double, incognito: Boolean, fps: Int): Long
 
