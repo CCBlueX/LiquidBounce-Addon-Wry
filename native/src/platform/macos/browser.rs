@@ -266,7 +266,7 @@ impl Browser {
         Ok(browser)
     }
 
-    pub fn is_due(&self) -> bool {
+    fn is_due(&self) -> bool {
         let interval = Duration::from_secs_f64(0.95 / self.fps as f64);
         self.last_frame.is_none_or(|last| last.elapsed() >= interval)
     }
