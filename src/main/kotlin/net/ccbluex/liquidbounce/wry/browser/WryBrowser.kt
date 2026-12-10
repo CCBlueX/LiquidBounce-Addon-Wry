@@ -258,6 +258,9 @@ internal class WryBrowser(
 
     override fun mouseClicked(mouseX: Double, mouseY: Double, mouseButton: Int) {
         val button = WryInput.mouseButton(mouseButton) ?: return
+        if (!backend.pointerGrab.press(this, viewport.x + mouseX, viewport.y + mouseY)) {
+            return
+        }
         val (x, y) = viewport.transformMouse(mouseX, mouseY, GlobalBrowserSettings.quality)
 
         native {
@@ -268,12 +271,18 @@ internal class WryBrowser(
 
     override fun mouseReleased(mouseX: Double, mouseY: Double, mouseButton: Int) {
         val button = WryInput.mouseButton(mouseButton) ?: return
+        if (!backend.pointerGrab.release(this)) {
+            return
+        }
         val (x, y) = viewport.transformMouse(mouseX, mouseY, GlobalBrowserSettings.quality)
 
         native { WryNative.mouseButton(id, x.toDouble(), y.toDouble(), button, false) }
     }
 
     override fun mouseMoved(mouseX: Double, mouseY: Double) {
+        if (!backend.pointerGrab.allowsMove(this)) {
+            return
+        }
         val (x, y) = viewport.transformMouse(mouseX, mouseY, GlobalBrowserSettings.quality)
 
         native { WryNative.mouseMove(id, x.toDouble(), y.toDouble()) }
