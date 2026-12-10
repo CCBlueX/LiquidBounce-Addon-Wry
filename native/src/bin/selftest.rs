@@ -33,6 +33,21 @@ addEventListener('resize', () => console.log(`resize ${innerWidth}x${innerHeight
 console.warn('a warning');
 </script></body></html>"##;
 
+const ANIMATED_PAGE: &str = r##"<!doctype html>
+<html><head><title>animated</title><style>
+html, body { margin: 0; background: transparent; }
+#box { position: absolute; top: 100px; width: 64px; height: 64px; background: #0f0; }
+</style></head><body><div id="box"></div>
+<script>
+let frames = 0;
+function draw() {
+    frames++;
+    box.style.left = (frames % 700) + 'px';
+    requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script></body></html>"##;
+
 fn serve() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -44,7 +59,13 @@ fn serve() -> String {
                 let mut request = String::new();
                 reader.read_line(&mut request).ok();
                 while reader.read_line(&mut String::new()).map(|n| n > 2).unwrap_or(false) {}
-                let (status, body) = if request.starts_with("GET /missing") { ("404 Not Found", "missing") } else { ("200 OK", PAGE) };
+                let (status, body) = if request.starts_with("GET /missing") {
+                    ("404 Not Found", "missing")
+                } else if request.starts_with("GET /animated") {
+                    ("200 OK", ANIMATED_PAGE)
+                } else {
+                    ("200 OK", PAGE)
+                };
                 let mut stream = &stream;
                 write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()).ok();
@@ -60,11 +81,14 @@ struct Test {
     failures: Vec<String>,
     out: PathBuf,
     frames: u64,
+    updating: Duration,
 }
 
 impl Test {
     fn pump(&mut self) {
+        let started = Instant::now();
         self.engine.update();
+        self.updating += started.elapsed();
         for event in take_events() {
             match event.kind {
                 EventKind::Log => println!("  log[{}] {}", event.code, event.text),
@@ -326,7 +350,7 @@ fn main() {
         }
     };
     println!("ok: started in {} ms", started.elapsed().as_millis());
-    let mut test = Test { engine, events: Vec::new(), failures: Vec::new(), out, frames: 0 };
+    let mut test = Test { engine, events: Vec::new(), failures: Vec::new(), out, frames: 0, updating: Duration::ZERO };
 
     let (width, height) = (800, 600);
     let browser = 1;
@@ -462,6 +486,25 @@ fn main() {
         test.check(arrived, "a page that didn't change arrives through memory");
     }
     test.engine.close(incognito);
+
+    let animated = 3;
+    test.engine.open(animated, BrowserOptions {
+        url: format!("{base}/animated"), width, height, zoom: 1.0, incognito: false, fps: 60,
+    }).unwrap();
+    test.wait_for("animated page loaded", Duration::from_secs(20),
+        move |e| e.kind == EventKind::Loaded && e.browser == animated);
+    test.frame(animated, width, height);
+    let (started, before, updating) = (Instant::now(), test.frames, test.updating);
+    while started.elapsed() < Duration::from_secs(3) {
+        if test.engine.take_frame(animated).is_some() {
+            test.frames += 1;
+        }
+        test.pump();
+    }
+    let drawn = test.frames - before;
+    println!("info: {drawn} frames in 3 s of an animated page, {} ms of them in update", (test.updating - updating).as_millis());
+    test.check(drawn >= 30, "an animated page draws at least 10 frames a second");
+    test.engine.close(animated);
 
     if gpu_frames && cfg!(not(target_os = "linux")) {
         test.engine.use_memory_frames();
