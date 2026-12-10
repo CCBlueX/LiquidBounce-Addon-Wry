@@ -4,6 +4,8 @@ mod error;
 
 use crate::frame::Frame;
 use crate::input::{Key, Pointer};
+use crate::page;
+use log::warn;
 pub use error::{Error, Result};
 use std::path::PathBuf;
 use wry::WebView;
@@ -91,5 +93,14 @@ pub trait Browser {
 
     fn zoom(&self, zoom: f64) {
         self.webview().zoom(zoom).ok();
+    }
+
+    fn drop_files(&self, x: f64, y: f64, files: &[PathBuf]) {
+        match page::drop_script(x, y, files) {
+            Ok(script) => {
+                self.webview().evaluate_script(&script).ok();
+            }
+            Err(error) => warn!("Files could not be dropped: {error}"),
+        }
     }
 }
