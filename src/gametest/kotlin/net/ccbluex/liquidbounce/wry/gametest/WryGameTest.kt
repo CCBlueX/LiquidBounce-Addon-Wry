@@ -9,7 +9,7 @@ import net.ccbluex.liquidbounce.integration.screen.ScreenManager
 import net.ccbluex.liquidbounce.integration.theme.ThemeManager
 import net.ccbluex.liquidbounce.render.splash.Splash
 import net.ccbluex.liquidbounce.render.splash.SplashTimeline
-import net.ccbluex.liquidbounce.wry.WryBrowserBackend
+import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.minecraft.client.Minecraft

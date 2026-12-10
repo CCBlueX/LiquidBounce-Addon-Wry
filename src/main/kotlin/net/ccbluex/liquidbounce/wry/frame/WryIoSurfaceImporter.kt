@@ -1,12 +1,13 @@
-package net.ccbluex.liquidbounce.wry
+package net.ccbluex.liquidbounce.wry.frame
 
 import com.mojang.renderpearl.backend.opengl.GlStateManager
 import com.mojang.renderpearl.backend.opengl.GlTexture
+import java.nio.ByteBuffer
+import net.ccbluex.liquidbounce.wry.natives.WryNative
 import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL12
 import org.lwjgl.opengl.GL30
 import org.lwjgl.opengl.GL31
-import java.nio.ByteBuffer
 
 /**
  * Binds the IOSurfaces CARenderer draws the pages into on macOS to rectangle textures of the game's OpenGL context,
