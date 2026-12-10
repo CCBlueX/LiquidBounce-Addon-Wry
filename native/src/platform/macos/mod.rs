@@ -19,10 +19,6 @@ use objc2_foundation::{NSDictionary, NSNumber, NSString, NSUserDefaults};
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::time::{Duration, Instant};
-
-/// How long a frame may wait for WebKit's work on the main run loop, which the page's frame rate depends on.
-const RUN_LOOP_BUDGET: Duration = Duration::from_millis(4);
 
 pub struct Engine {
     mtm: MainThreadMarker,
@@ -71,12 +67,6 @@ impl engine::Engine for Engine {
         for _ in 0..64 {
             if CFRunLoop::run_in_mode(mode, 0.0, true) != CFRunLoopRunResult::HandledSource {
                 break;
-            }
-        }
-        if self.browsers.values().any(Browser::is_due) {
-            let until = Instant::now() + RUN_LOOP_BUDGET;
-            while let Some(left) = until.checked_duration_since(Instant::now()) {
-                CFRunLoop::run_in_mode(mode, left.as_secs_f64(), true);
             }
         }
         for browser in self.browsers.values_mut() {
