@@ -64,7 +64,12 @@ cargo run --bin selftest -- out          # frames through memory; add `gpu` for 
 
 # in game, headless on Linux
 SDL_VIDEO_FORCE_EGL=1 xvfb-run -a -s "-screen 0 1920x1080x24" ./gradlew runClientGameTest
+
+# game and page FPS in a world, logged as LiquidBounce/Benchmark; the backend is wry, cef or none
+./gradlew runClientGameTest -Pbenchmark=wry
 ```
+
+- `-PgraphicsBackend=vulkan` starts the game on Vulkan, for the game test and the benchmark alike.
 
 - Linux needs `libwebkit2gtk-4.1-dev` and `libxkbcommon-dev` to build, and `libwebkit2gtk-4.1-0` to run.
 - `cargo clippy --target x86_64-pc-windows-msvc` type-checks the Windows engine from Linux. CI builds, lints and
