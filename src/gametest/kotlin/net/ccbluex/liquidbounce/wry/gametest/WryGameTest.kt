@@ -11,6 +11,7 @@ import net.ccbluex.liquidbounce.render.splash.Splash
 import net.ccbluex.liquidbounce.render.splash.SplashPhaseScreen
 import net.ccbluex.liquidbounce.render.splash.SplashTimeline
 import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
+import net.ccbluex.liquidbounce.wry.natives.WryNative
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.minecraft.client.Minecraft
@@ -64,6 +65,19 @@ class WryGameTest : FabricClientGameTest {
         context.waitFor({ ScreenManager.screen?.type == CustomScreenType.SINGLEPLAYER }, 20 * 30)
         context.waitTicks(60)
         context.takeScreenshot("Singleplayer")
+
+        context.client {
+            BrowserBackendManager.stop()
+            check(WryNative.isStarted()) { "The web views stopped with the backend" }
+            BrowserBackendManager.backend = WryBrowserBackend().apply { start() }
+            ScreenManager.restart()
+        }
+        context.waitFor(
+            { ScreenManager.mainBrowser?.state is BrowserState.Success && ScreenManager.mainBrowser?.texture != null },
+            20 * 60
+        )
+        context.waitTicks(60)
+        context.takeScreenshot("Reloaded")
 
         context.client { client ->
             ThemeManager.basicMode = true

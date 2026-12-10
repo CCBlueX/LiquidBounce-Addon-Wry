@@ -62,12 +62,16 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
         val importer = if (isBrowserAccelerationDisabled) null else FrameImporter.create()
         gpuImporter = importer
         runCatching {
-            WryNative.start(
-                folder.resolve("data").absolutePath,
-                importer != null,
-                importer?.renderNode,
-                importer?.formats ?: LongArray(0)
-            )
+            if (!WryNative.isStarted()) {
+                WryNative.start(
+                    folder.resolve("data").absolutePath,
+                    importer != null,
+                    importer?.renderNode,
+                    importer?.formats ?: LongArray(0)
+                )
+            } else if (importer == null && !WryNative.useMemoryFrames()) {
+                logger.error("Pages can't be shown, restart the game")
+            }
         }.onFailure {
             // The client's startup task would drop it silently
             ErrorHandler.fatal(error = it, additionalMessage = "Starting Wry")
@@ -84,11 +88,16 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     }
 
     override fun stop() {
-        browsers.toList().forEach(WryBrowser::close)
-        if (isInitialized) {
+        val wasInitialized = isInitialized
+        release()
+        if (wasInitialized) {
             WryNative.stop()
-            isInitialized = false
         }
+    }
+
+    override fun release() {
+        browsers.toList().forEach(WryBrowser::close)
+        isInitialized = false
         gpuImporter?.close()
         gpuImporter = null
     }

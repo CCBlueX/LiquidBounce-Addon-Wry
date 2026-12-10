@@ -5,7 +5,7 @@
 LiquidBounce Wry is a GPL-3.0 add-on for [LiquidBounce](https://github.com/CCBlueX/LiquidBounce) (Fabric, Minecraft 26.3).
 It offers the web view of the system as a browser backend, through [Wry](https://github.com/tauri-apps/wry): WebView2 on
 Windows, WKWebView on macOS, WebKitGTK on Linux. The add-on is Kotlin (`src/main`), the web views run in a Rust library
-(`native/`) that Kotlin calls over JNI. The client's rules in its
+(`native/`) that it calls over JNI, through a Java binding in a jar of its own. The client's rules in its
 [AGENTS.md](https://github.com/CCBlueX/LiquidBounce/blob/main/AGENTS.md) hold here too; this file only adds what differs.
 
 ## Architecture & Data Flow
@@ -35,8 +35,12 @@ flowchart LR
 - Frames stay on the GPU while the game renders with OpenGL (dmabuf, shared D3D11 texture, IOSurface) and are imported
   by `frame/*Importer.kt`. Otherwise, or with `LB_BROWSER_DISABLE_ACCELERATION=true`, they are pixels in memory. A
   failed import switches to pixels (`useMemoryFrames`); the Linux engine cannot switch while it runs.
-- `WryNative.kt` and `java.rs` are one contract: the same package and names, `EVENT_*` and `FRAME_*` equal to
+- `WryNative.java` and `java.rs` are one contract: the same package and names, `EVENT_*` and `FRAME_*` equal to
   `EventKind` and the frame kinds, and the frame layout, which only `Frame.take` reads.
+- `native/` is also the Gradle project of the binding. Its jar holds `WryNative`, `WryEvent` and the libraries, is
+  nested in the add-on's jar and marked `ModLoader-Resident`: it stays when ModLoader unloads the add-on, so it is
+  Java and references nothing but the JDK. `release()` closes the browsers and leaves the engine running, the next
+  `start()` takes it up (`WryNative.isStarted`); only `stop()` ends it, when the game exits.
 
 ## Key Directories
 
@@ -44,7 +48,7 @@ flowchart LR
 |---|---|
 | `src/main/kotlin/.../wry/backend`, `browser` | `WryBrowserBackend`, `WryBrowser`: the client's `BrowserBackend` and `Browser` |
 | `src/main/kotlin/.../wry/frame` | Typed frames and the importers that bring GPU buffers into textures of the game |
-| `src/main/kotlin/.../wry/natives` | `WryNative`, the JNI binding, and loading the library from the jar |
+| `native/java`, `native/resources` | `WryNative`, the JNI binding that loads the library from its jar, as a mod of its own |
 | `native/src/engine`, `event`, `frame.rs`, `input`, `page` | What all systems share: traits and errors, the event queue and logger, frame types, keys, the script every page gets |
 | `native/src/platform/<system>` | The engine of one system |
 | `native/src/java.rs` | The JNI exports |
