@@ -4,8 +4,7 @@ use super::navigation::NavigationDelegate;
 use crate::engine::{self, BrowserId, BrowserOptions, Error};
 use crate::event::{Event, EventKind, push, push_event};
 use crate::frame::{Frame, PixelSlot, Pixels};
-use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
-use crate::input::keys;
+use crate::input::{keys, Key, MouseButton, Pointer, Stroke, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::page;
 use log::warn;
 use block2::RcBlock;
@@ -488,21 +487,13 @@ impl Browser {
     }
 
     pub fn key(&self, key: &Key) {
-        if key.typed_character().is_some() {
-            return;
-        }
-        let by_scancode = keys::lookup(key.scancode);
-        // Shortcuts follow the layout: the letter the key types, not where it sits
-        let (mac, characters) = match char::from_u32(key.keycode as u32).filter(|c| c.is_ascii_graphic()) {
-            Some(c) if by_scancode.is_none_or(|info| info.key.is_empty()) => {
-                let info = keys::by_keysym(c.to_ascii_lowercase() as u32).or(by_scancode);
-                (info.map_or(0, |info| info.mac), c.to_ascii_lowercase().to_string())
-            }
-            _ => match by_scancode {
-                Some(info) if info.mac_chars != 0 => (info.mac, char::from_u32(info.mac_chars).unwrap().to_string()),
-                Some(info) => (info.mac, String::new()),
-                None => return,
-            },
+        let (mac, characters) = match key.stroke() {
+            Some(Stroke::Letter { letter, us, .. }) =>
+                (us.map_or(0, |info| info.mac), letter.to_ascii_lowercase().to_string()),
+            Some(Stroke::Named(info)) if info.mac_chars != 0 =>
+                (info.mac, char::from_u32(info.mac_chars).unwrap().to_string()),
+            Some(Stroke::Named(info)) => (info.mac, String::new()),
+            None => return,
         };
         let flags = Self::modifier_flags(key.modifiers);
         let text = NSString::from_str(&characters);

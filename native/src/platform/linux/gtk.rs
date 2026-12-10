@@ -3,8 +3,7 @@
 use super::TITLE_PREFIX;
 use crate::engine::{self, BrowserId, BrowserOptions, Error};
 use crate::event::{EventKind, push_event};
-use crate::input::{Key, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
-use crate::input::keys;
+use crate::input::{keys, Key, Stroke, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::page;
 use log::warn;
 use gtk::cairo::Operator;
@@ -276,20 +275,12 @@ fn modifier_state(modifiers: i32) -> u32 {
 
 /// Hands a key straight to the window, in order with the text typed through the same thread.
 fn send_key(browser: &Browser, key: &Key) {
-    if key.typed_character().is_some() {
-        return;
-    }
-    let by_scancode = keys::lookup(key.scancode);
     // Shortcuts follow the layout: the key that types the same letter on a US layout, which the keymap uses
-    let (keyval, info) = match char::from_u32(key.keycode as u32).filter(|c| c.is_ascii_graphic()) {
-        Some(c) if by_scancode.is_none_or(|info| info.key.is_empty()) => {
-            let c = c.to_ascii_lowercase();
-            (unsafe { gtk::gdk::ffi::gdk_unicode_to_keyval(c as u32) }, keys::by_keysym(c as u32).or(by_scancode))
-        }
-        _ => match by_scancode {
-            Some(info) => (info.keysym, Some(info)),
-            None => return,
-        },
+    let (keyval, info) = match key.stroke() {
+        Some(Stroke::Letter { letter, us, .. }) =>
+            (unsafe { gtk::gdk::ffi::gdk_unicode_to_keyval(letter.to_ascii_lowercase() as u32) }, us),
+        Some(Stroke::Named(info)) => (info.keysym, Some(info)),
+        None => return,
     };
     // Keys that type, the numpad's among them, reach the page as text
     let typed = unsafe { char::from_u32(gtk::gdk::ffi::gdk_keyval_to_unicode(keyval)) };
