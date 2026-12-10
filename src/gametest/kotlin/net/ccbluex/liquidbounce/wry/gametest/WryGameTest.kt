@@ -8,6 +8,7 @@ import net.ccbluex.liquidbounce.integration.screen.CustomScreenType
 import net.ccbluex.liquidbounce.integration.screen.ScreenManager
 import net.ccbluex.liquidbounce.integration.theme.ThemeManager
 import net.ccbluex.liquidbounce.render.splash.Splash
+import net.ccbluex.liquidbounce.render.splash.SplashPhaseScreen
 import net.ccbluex.liquidbounce.render.splash.SplashTimeline
 import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
@@ -41,7 +42,13 @@ class WryGameTest : FabricClientGameTest {
         check(BrowserBackendManager.backend is WryBrowserBackend) {
             "The client uses ${BrowserBackendManager.backend} instead of Wry"
         }
-        context.waitFor({ ScreenManager.mainBrowser?.texture != null && it.gui.overlay() == null }, 20 * 60)
+        context.waitFor(
+            {
+                ScreenManager.mainBrowser?.texture != null && it.gui.screen() !is SplashPhaseScreen &&
+                    it.gui.overlay() == null
+            },
+            20 * 60
+        )
         context.waitTicks(60)
         context.takeScreenshot("Title")
 
