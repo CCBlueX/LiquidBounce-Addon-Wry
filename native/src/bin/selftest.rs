@@ -450,6 +450,17 @@ fn main() {
     test.wait_for("incognito page loaded", Duration::from_secs(20),
         move |e| e.kind == EventKind::Loaded && e.browser == incognito);
     test.frame(incognito, 320, 240);
+    if gpu_frames && !cfg!(target_os = "linux") {
+        let switched = test.engine.use_memory_frames();
+        test.check(switched, "frames go through memory on request");
+        let started = Instant::now();
+        let mut arrived = false;
+        while !arrived && started.elapsed() < Duration::from_secs(10) {
+            arrived = matches!(test.engine.take_frame(incognito), Some(Frame::Pixels { .. }));
+            test.pump();
+        }
+        test.check(arrived, "a page that didn't change arrives through memory");
+    }
     test.engine.close(incognito);
 
     if gpu_frames && cfg!(not(target_os = "linux")) {

@@ -111,7 +111,7 @@ impl engine::Engine for Engine {
     fn use_memory_frames(&mut self) -> bool {
         self.run(|state| {
             state.gpu_frames = false;
-            for browser in state.browsers.values() {
+            for browser in state.browsers.values_mut() {
                 browser.use_memory_frames();
             }
         });

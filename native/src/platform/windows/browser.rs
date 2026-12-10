@@ -404,16 +404,24 @@ impl Browser {
         }
     }
 
-    pub fn use_memory_frames(&self) {
-        let mut targets = self.targets.lock().unwrap();
-        targets.gpu_frames = false;
-        let handles: Vec<i64> = targets.ring.drain(..).map(|shared| shared.handle.0 as i64).collect();
-        gone(&handles);
-        let mut slots = targets.slots.lock().unwrap();
-        if let Some(slot) = slots.get_mut(&self.id) {
-            slot.ring.clear();
-            slot.newest = None;
-            slot.shown = None;
+    pub fn use_memory_frames(&mut self) {
+        {
+            let mut targets = self.targets.lock().unwrap();
+            targets.gpu_frames = false;
+            targets.last = None;
+            let handles: Vec<i64> = targets.ring.drain(..).map(|shared| shared.handle.0 as i64).collect();
+            gone(&handles);
+            let mut slots = targets.slots.lock().unwrap();
+            if let Some(slot) = slots.get_mut(&self.id) {
+                slot.ring.clear();
+                slot.newest = None;
+                slot.shown = None;
+            }
+        }
+        self.capture = None;
+        match self.start_capture() {
+            Ok(capture) => self.capture = Some(capture),
+            Err(error) => warn!("The page can't be captured anymore: {}", Error::from(error)),
         }
     }
 
