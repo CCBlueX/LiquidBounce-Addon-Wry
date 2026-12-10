@@ -71,6 +71,11 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_start
 }
 
 #[no_mangle]
+pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_isStarted(_env: JNIEnv, _: JClass) -> jboolean {
+    engine().0.is_some() as jboolean
+}
+
+#[no_mangle]
 pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_stop(mut env: JNIEnv, _: JClass) {
     guard(&mut env, |_| {
         let engine = engine().0.take();

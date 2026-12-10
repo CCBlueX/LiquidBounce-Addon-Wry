@@ -37,12 +37,8 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     internal var gpuImporter: FrameImporter? = null
         private set
 
-    private var lastBrowserId = 0L
-
-    internal fun nextBrowserId() = ++lastBrowserId
-
     override fun makeDependenciesAvailable(taskManager: TaskManager, whenAvailable: () -> Unit) {
-        WryNative.missingDependency?.let {
+        WebKitGtk.missingDependency?.let {
             ErrorHandler.fatal(
                 error = IllegalStateException(
                     "Wry needs $it. Hold Shift while the client starts to choose another browser."
