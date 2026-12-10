@@ -23,6 +23,10 @@ import net.minecraft.client.gui.screens.TitleScreen
 class WryGameTest : FabricClientGameTest {
 
     override fun runTest(context: ClientGameTestContext) {
+        if (BrowserBenchmark.backend != null) {
+            return BrowserBenchmark.run(context)
+        }
+
         context.input.resizeWindow(1600, 900)
 
         // The selection takes keys once its text shows
