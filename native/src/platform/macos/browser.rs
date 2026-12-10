@@ -3,7 +3,7 @@
 use super::navigation::NavigationDelegate;
 use crate::engine::{self, BrowserId, BrowserOptions, Error};
 use crate::event::{Event, EventKind, push, push_event};
-use crate::frame::Frame;
+use crate::frame::{Frame, PixelSlot, Pixels};
 use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::input::keys;
 use crate::page;
@@ -76,8 +76,7 @@ struct Layers {
 #[derive(Default)]
 struct Snapshot {
     requested: bool,
-    /// Pixels, width, height, stride and whether they are BGRA.
-    pixels: Option<(Vec<u8>, u32, u32, u32, bool)>,
+    pixels: PixelSlot,
 }
 
 pub struct Browser {
@@ -94,7 +93,6 @@ pub struct Browser {
     gpu: Option<(Device, Queue)>,
     layers: Option<Layers>,
     snapshot: Rc<RefCell<Snapshot>>,
-    front: Option<Vec<u8>>,
     buttons: u32,
 }
 
@@ -247,7 +245,6 @@ impl Browser {
             gpu,
             layers: None,
             snapshot: Rc::default(),
-            front: None,
             buttons: 0,
         })
     }
@@ -323,13 +320,13 @@ impl Browser {
             else { return };
             let Some(data) = CGDataProvider::data(CGImage::data_provider(Some(&cg)).as_deref()) else { return };
             let order = CGImage::byte_order_info(Some(&cg));
-            snapshot.pixels = Some((
-                data.to_vec(),
-                CGImage::width(Some(&cg)) as u32,
-                CGImage::height(Some(&cg)) as u32,
-                CGImage::bytes_per_row(Some(&cg)) as u32,
-                order == CGImageByteOrderInfo::Order32Little,
-            ));
+            snapshot.pixels.put(Pixels {
+                data: data.to_vec(),
+                width: CGImage::width(Some(&cg)) as u32,
+                height: CGImage::height(Some(&cg)) as u32,
+                stride: CGImage::bytes_per_row(Some(&cg)) as u32,
+                bgra: order == CGImageByteOrderInfo::Order32Little,
+            });
         });
         let configuration = unsafe { WKSnapshotConfiguration::new(mtm) };
         unsafe { self.wk.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &block) };
@@ -341,9 +338,7 @@ impl Browser {
             return Some(Frame::IoSurface { surface: layers.surface_id(), width: self.width, height: self.height,
                 flipped: true });
         }
-        let (pixels, width, height, stride, bgra) = self.snapshot.borrow_mut().pixels.take()?;
-        let front = self.front.insert(pixels);
-        Some(Frame::Pixels { data: front.as_ptr(), len: front.len(), width, height, stride, bgra, flipped: false })
+        self.snapshot.borrow_mut().pixels.take()
     }
 
     pub fn navigate(&self, url: &str) {

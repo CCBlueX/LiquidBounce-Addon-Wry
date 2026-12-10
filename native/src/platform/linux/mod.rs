@@ -4,7 +4,7 @@ mod compositor;
 mod gtk;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
-use crate::frame::Frame;
+use crate::frame::{Frame, PixelSlot};
 use crate::input::{Key, Pointer};
 use log::info;
 use compositor::{Command, Compositor};
@@ -18,13 +18,6 @@ use std::sync::{Arc, Mutex};
 /// Windows are titled with this and their browser's id.
 const TITLE_PREFIX: &str = "liquidbounce-wry-";
 
-struct ShmFrame {
-    data: Vec<u8>,
-    width: u32,
-    height: u32,
-    stride: u32,
-}
-
 struct DmaBufFrame {
     id: u64,
     buffer: WlBuffer,
@@ -34,11 +27,7 @@ struct DmaBufFrame {
 /// Only the newest frame waits for the game, in memory or as a dmabuf.
 #[derive(Default)]
 struct BrowserSlot {
-    /// The newest frame the game didn't take yet.
-    shm: Option<ShmFrame>,
-    /// The frame the game took last, which it may still read.
-    front: Option<ShmFrame>,
-    spare: Option<Vec<u8>>,
+    pixels: PixelSlot,
     dmabuf: Option<DmaBufFrame>,
     shown: Option<DmaBufFrame>,
 }
@@ -187,24 +176,11 @@ impl Engine {
             });
         }
 
-        let frame = slot.shm.take()?;
+        let frame = slot.pixels.take()?;
         if let Some(previous) = slot.shown.take() {
             self.compositor.send(Command::Release(previous.buffer));
         }
-        if let Some(previous) = slot.front.replace(frame) {
-            slot.spare.get_or_insert(previous.data);
-        }
-        let front = slot.front.as_ref().unwrap();
-        Some(Frame::Pixels {
-            data: front.data.as_ptr(),
-            len: front.data.len(),
-            width: front.width,
-            height: front.height,
-            stride: front.stride,
-            // ARGB8888 in little endian, premultiplied
-            bgra: true,
-            flipped: false,
-        })
+        Some(frame)
     }
 }
 

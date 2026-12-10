@@ -5,7 +5,7 @@ mod browser;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::event::{EventKind, push_event};
-use crate::frame::Frame;
+use crate::frame::{Frame, PixelSlot};
 use crate::input::{Key, Pointer};
 use log::{info, warn};
 use browser::Browser;
@@ -41,9 +41,7 @@ struct Slot {
     newest: Option<usize>,
     shown: Option<usize>,
     /// Pixels when frames go through memory.
-    pixels: Option<Vec<u8>>,
-    front: Option<Vec<u8>>,
-    spare: Option<Vec<u8>>,
+    pixels: PixelSlot,
 }
 
 type Slots = Arc<Mutex<HashMap<BrowserId, Slot>>>;
@@ -220,20 +218,7 @@ impl Engine {
             slot.shown = Some(index);
             return Some(Frame::SharedTexture { handle: slot.ring[index], width: slot.width, height: slot.height });
         }
-        let pixels = slot.pixels.take()?;
-        if let Some(previous) = slot.front.replace(pixels) {
-            slot.spare.get_or_insert(previous);
-        }
-        let front = slot.front.as_ref().unwrap();
-        Some(Frame::Pixels {
-            data: front.as_ptr(),
-            len: front.len(),
-            width: slot.width,
-            height: slot.height,
-            stride: slot.width * 4,
-            bgra: true,
-            flipped: false,
-        })
+        slot.pixels.take()
     }
 }
 
