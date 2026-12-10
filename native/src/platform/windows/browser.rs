@@ -1,7 +1,7 @@
 //! One page: Wry's WebView2 on a composition controller, the visual it draws into, and the capture of that visual.
 
-use super::{hresult, State, WINDOW_CLASS};
-use crate::engine::{self, BrowserId, BrowserOptions};
+use super::{State, WINDOW_CLASS};
+use crate::engine::{self, BrowserId, BrowserOptions, Error};
 use crate::event::{Event, EventKind, push, push_event, warn};
 use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::input::keys;
@@ -268,10 +268,10 @@ impl Browser {
         let window = unsafe {
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WINDOW_CLASS, PCWSTR::null(), WS_POPUP, 0, 0,
                 width as i32, height as i32, None, None, GetModuleHandleW(None).ok().map(Into::into), None)
-        }.map_err(hresult)?;
+        }?;
 
-        let root = state.compositor.CreateContainerVisual().map_err(hresult)?;
-        root.SetSize(Vector2 { X: width as f32, Y: height as f32 }).map_err(hresult)?;
+        let root = state.compositor.CreateContainerVisual()?;
+        root.SetSize(Vector2 { X: width as f32, Y: height as f32 })?;
 
         let builder = match &state.environment {
             Some(environment) => WebViewBuilder::new().with_environment(environment.clone()),
@@ -280,7 +280,7 @@ impl Browser {
                 "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion"),
         };
         let webview = builder
-            .with_composition_visual_target(root.cast().map_err(hresult)?)
+            .with_composition_visual_target(root.cast()?)
             .with_transparent(true)
             .with_incognito(options.incognito)
             .with_hotkeys_zoom(false)
@@ -290,12 +290,11 @@ impl Browser {
             .with_ipc_handler(move |request| page::dispatch(id, request.body()))
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_bounds(bounds(width, height))
-            .build_as_child(&HostWindow(window))
-            .map_err(|e| e.to_string())?;
+            .build_as_child(&HostWindow(window))?;
         state.environment.get_or_insert_with(|| webview.environment());
 
         let controller = webview.controller();
-        let composition = controller.cast::<ICoreWebView2CompositionController>().map_err(hresult)?;
+        let composition = controller.cast::<ICoreWebView2CompositionController>()?;
         if let Ok(controller3) = controller.cast::<ICoreWebView2Controller3>() {
             // One pixel of the page is one pixel of the texture, whatever the monitor's scale
             unsafe {
@@ -320,10 +319,10 @@ impl Browser {
             query: None,
         }));
         let mut browser = Self { id, window, root, webview, composition, capture: None, targets, buttons: 0 };
-        browser.connect().map_err(hresult)?;
+        browser.connect()?;
         browser.cdp("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }));
         browser.navigate(&options.url);
-        browser.capture = Some(browser.start_capture(state).map_err(hresult)?);
+        browser.capture = Some(browser.start_capture(state)?);
         Ok(browser)
     }
 
@@ -384,7 +383,7 @@ impl Browser {
             let size = frame.ContentSize()?;
             let texture: ID3D11Texture2D = unsafe { frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()? };
             if let Err(error) = targets.lock().unwrap().frame(&texture, size.Width as u32, size.Height as u32) {
-                warn(format!("A frame could not be taken: {}", hresult(error)));
+                warn(format!("A frame could not be taken: {}", Error::from(error)));
             }
             frame.Close()?;
             Ok(())
@@ -430,7 +429,7 @@ impl Browser {
         self.webview.zoom(zoom).ok();
         match self.start_capture(state) {
             Ok(capture) => self.capture = Some(capture),
-            Err(error) => warn(format!("The page can't be captured at {width}x{height}: {}", hresult(error))),
+            Err(error) => warn(format!("The page can't be captured at {width}x{height}: {}", Error::from(error))),
         }
     }
 

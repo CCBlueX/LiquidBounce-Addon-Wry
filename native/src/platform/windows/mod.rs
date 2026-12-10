@@ -3,7 +3,7 @@
 
 mod browser;
 
-use crate::engine::{self, BrowserId, BrowserOptions, StartOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::event::{EventKind, info, push_event, warn};
 use crate::frame::Frame;
 use crate::input::{Key, Pointer};
@@ -72,16 +72,11 @@ pub struct Engine {
     next_id: BrowserId,
 }
 
-fn hresult(error: windows::core::Error) -> String {
-    format!("{} ({:#x})", error.message(), error.code().0)
-}
-
 impl Engine {
     pub fn start(options: StartOptions) -> engine::Result<Self> {
         let mut version = PWSTR::null();
         if unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.is_err() || version.is_null() {
-            return Err("The WebView2 runtime is not installed, it can be downloaded from \
-                https://go.microsoft.com/fwlink/p/?LinkId=2124703".into());
+            return Err(Error::NoRuntime);
         }
         info(format!("WebView2 runtime {}", take_pwstr(version)));
 
@@ -90,9 +85,8 @@ impl Engine {
         let thread_slots = slots.clone();
         let thread = std::thread::Builder::new()
             .name("wry-webview2".into())
-            .spawn(move || run(options, thread_slots, ready_tx))
-            .map_err(|e| e.to_string())?;
-        let queue = ready_rx.recv_timeout(Duration::from_secs(30)).map_err(|_| "WebView2 did not start".to_string())??;
+            .spawn(move || run(options, thread_slots, ready_tx))?;
+        let queue = ready_rx.recv_timeout(Duration::from_secs(30)).map_err(|_| Error::StartTimeout("WebView2"))??;
         Ok(Self { queue, thread: Some(thread), slots, next_id: 0 })
     }
 
@@ -163,7 +157,7 @@ impl Engine {
                 Ok(browser) => {
                     state.browsers.insert(id, browser);
                 }
-                Err(error) => push_event(id, EventKind::Failed, -1, options.url, error),
+                Err(error) => push_event(id, EventKind::Failed, -1, options.url, error.to_string()),
             }
         });
         Ok(id)
@@ -267,24 +261,24 @@ fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<engine::Result<D
                 threadType: DQTYPE_THREAD_CURRENT,
                 apartmentType: DQTAT_COM_STA,
             })
-        }.map_err(hresult)?;
+        }?;
         let (device, context) = create_device(D3D_DRIVER_TYPE_HARDWARE)
             .or_else(|_| create_device(D3D_DRIVER_TYPE_WARP))
-            .map_err(hresult)?;
+            ?;
         let adapter = unsafe { device.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetDesc()) }
             .map(|desc| String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_string())
             .unwrap_or_default();
         info(format!("Capturing pages on {adapter}"));
         let capture_device: IDirect3DDevice = unsafe {
-            CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>().map_err(hresult)?)
+            CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)
                 .and_then(|d| d.cast())
-                .map_err(hresult)?
+                ?
         };
-        let compositor = Compositor::new().map_err(hresult)?;
+        let compositor = Compositor::new()?;
         std::fs::create_dir_all(&options.data_dir).ok();
 
         unsafe {
-            let instance = GetModuleHandleW(None).map_err(hresult)?;
+            let instance = GetModuleHandleW(None)?;
             RegisterClassW(&WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance.into(),
@@ -317,7 +311,7 @@ fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<engine::Result<D
     let queue = match controller.DispatcherQueue() {
         Ok(queue) => queue,
         Err(error) => {
-            ready.send(Err(hresult(error))).ok();
+            ready.send(Err(error.into())).ok();
             return;
         }
     };

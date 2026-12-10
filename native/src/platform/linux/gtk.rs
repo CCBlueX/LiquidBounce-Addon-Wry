@@ -1,7 +1,7 @@
 //! The GTK thread. Each browser is an undecorated window on the private compositor with a Wry webview in it.
 
 use super::TITLE_PREFIX;
-use crate::engine::{self, BrowserId, BrowserOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, Error};
 use crate::event::{EventKind, push_event, warn};
 use crate::input::{Key, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use crate::input::keys;
@@ -45,9 +45,8 @@ impl Gtk {
         let (stopped_tx, stopped) = mpsc::channel();
         std::thread::Builder::new()
             .name("wry-gtk".into())
-            .spawn(move || run(socket, data_dir, ready_tx, stopped_tx))
-            .map_err(|e| e.to_string())?;
-        ready_rx.recv_timeout(Duration::from_secs(20)).map_err(|_| "GTK did not start".to_string())??;
+            .spawn(move || run(socket, data_dir, ready_tx, stopped_tx))?;
+        ready_rx.recv_timeout(Duration::from_secs(20)).map_err(|_| Error::StartTimeout("GTK"))??;
         Ok(Self { stopped })
     }
 
@@ -65,7 +64,7 @@ impl Gtk {
     pub fn create(&self, id: BrowserId, options: BrowserOptions) {
         Self::run(move |state| {
             if let Err(error) = state.create(id, &options) {
-                push_event(id, EventKind::Failed, -1, options.url, error);
+                push_event(id, EventKind::Failed, -1, options.url, error.to_string());
             }
         });
     }
@@ -164,7 +163,7 @@ fn run(socket: PathBuf, data_dir: PathBuf, ready: mpsc::Sender<engine::Result<()
             && glib::ffi::g_main_context_acquire(glib::ffi::g_main_context_default()) != 0
     };
     if !initialized {
-        ready.send(Err(format!("GTK could not open the display {}", socket.display()))).ok();
+        ready.send(Err(Error::Display(socket))).ok();
         return;
     }
     unsafe { gtk::set_initialized() };
@@ -214,8 +213,7 @@ impl State {
             .with_initialization_script(page::INIT_SCRIPT)
             .with_ipc_handler(move |request| page::dispatch(id, request.body()))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .build_gtk(&container)
-            .map_err(|e| e.to_string())?;
+            .build_gtk(&container)?;
         webview.zoom(options.zoom).ok();
         connect(id, &webview.webview());
         window.show_all();

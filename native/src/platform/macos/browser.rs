@@ -1,7 +1,7 @@
 //! One page: an invisible window with Wry's WKWebView, and the ways its frames reach the game.
 
 use super::navigation::NavigationDelegate;
-use crate::engine::{self, BrowserId, BrowserOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, Error};
 use crate::event::{Event, EventKind, push, push_event, warn};
 use crate::frame::Frame;
 use crate::input::{Key, MouseButton, Pointer, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
@@ -201,7 +201,7 @@ impl Browser {
         window.setIgnoresMouseEvents(true);
         window.orderFrontRegardless();
 
-        let content = window.contentView().ok_or("The page's window has no view")?;
+        let content = window.contentView().ok_or(Error::NoContentView)?;
         let parent = AppKitParent(NonNull::new(Retained::as_ptr(&content) as *mut c_void).unwrap());
         let webview = WebViewBuilder::new()
             .with_url(&options.url)
@@ -216,8 +216,7 @@ impl Browser {
                 position: wry::dpi::LogicalPosition::new(0, 0).into(),
                 size: wry::dpi::LogicalSize::new(width, height).into(),
             })
-            .build_as_child(&parent)
-            .map_err(|e| e.to_string())?;
+            .build_as_child(&parent)?;
         let wk: Retained<WKWebView> = Retained::into_super(webview.webview());
         unsafe { wk.setPageZoom(options.zoom) };
 
@@ -229,7 +228,7 @@ impl Browser {
                 .postNotificationName_object(NSWindowDidBecomeKeyNotification, Some(&window));
         }
 
-        let inner = unsafe { wk.navigationDelegate() }.ok_or("Wry set no navigation delegate")?;
+        let inner = unsafe { wk.navigationDelegate() }.ok_or(Error::NoNavigationDelegate)?;
         let delegate = NavigationDelegate::new(id, inner, mtm);
         unsafe { wk.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
 

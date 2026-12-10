@@ -1,4 +1,4 @@
-use crate::engine::{self, BrowserId, BrowserOptions, StartOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::event::take_events;
 use crate::frame::Frame;
 use crate::input::{Key, MouseButton, Pointer};
@@ -27,12 +27,12 @@ fn guard<T: Default>(env: &mut JNIEnv, call: impl FnOnce(&mut JNIEnv) -> engine:
     let error = match catch_unwind(AssertUnwindSafe(|| call(env))) {
         Ok(Ok(value)) => return value,
         Ok(Err(error)) => error,
-        Err(panic) => panic.downcast_ref::<&str>().map(|s| s.to_string())
+        Err(panic) => Error::Panic(panic.downcast_ref::<&str>().map(|s| s.to_string())
             .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "unknown panic".into()),
+            .unwrap_or_else(|| "unknown panic".into())),
     };
     if !env.exception_check().unwrap_or(false) {
-        env.throw_new("java/lang/IllegalStateException", error).ok();
+        env.throw_new("java/lang/IllegalStateException", error.to_string()).ok();
     }
     T::default()
 }
@@ -41,13 +41,13 @@ fn guard<T: Default>(env: &mut JNIEnv, call: impl FnOnce(&mut JNIEnv) -> engine:
 fn with_engine<T: Default>(env: &mut JNIEnv, call: impl FnOnce(&mut Engine, &mut JNIEnv) -> engine::Result<T>) -> T {
     guard(env, |env| {
         let mut shared = engine();
-        let engine = shared.0.as_mut().ok_or("Wry is not started")?;
+        let engine = shared.0.as_mut().ok_or(Error::NotStarted)?;
         call(engine, env)
     })
 }
 
 fn string(env: &mut JNIEnv, value: &JString) -> engine::Result<String> {
-    env.get_string(value).map(Into::into).map_err(|e| e.to_string())
+    Ok(env.get_string(value)?.into())
 }
 
 #[no_mangle]
@@ -56,13 +56,13 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_start
     guard(&mut env, |env| {
         let mut shared = engine();
         if shared.0.is_some() {
-            return Err("Wry is already started".into());
+            return Err(Error::AlreadyStarted);
         }
         let data_dir = string(env, &data_dir)?.into();
         let render_node = if render_node.is_null() { None } else { Some(string(env, &render_node)?.into()) };
-        let length = env.get_array_length(&formats).map_err(|e| e.to_string())? as usize;
+        let length = env.get_array_length(&formats)? as usize;
         let mut pairs = vec![0i64; length];
-        env.get_long_array_region(&formats, 0, &mut pairs).map_err(|e| e.to_string())?;
+        env.get_long_array_region(&formats, 0, &mut pairs)?;
         let formats = pairs.as_chunks::<2>().0.iter().map(|&[code, modifier]| (code as u32, modifier as u64)).collect();
         shared.0 = Some(Engine::start(StartOptions { data_dir, gpu_frames: gpu_frames != 0, render_node, formats })?);
         Ok(())
@@ -166,12 +166,11 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_pollE
         if events.is_empty() {
             return Ok(std::ptr::null_mut());
         }
-        let err = |e: jni::errors::Error| e.to_string();
-        let class = env.find_class("net/ccbluex/liquidbounce/wry/natives/WryEvent").map_err(err)?;
-        let array = env.new_object_array(events.len() as i32, &class, JObject::null()).map_err(err)?;
+        let class = env.find_class("net/ccbluex/liquidbounce/wry/natives/WryEvent")?;
+        let array = env.new_object_array(events.len() as i32, &class, JObject::null())?;
         for (index, event) in events.into_iter().enumerate() {
-            let text = env.new_string(event.text).map_err(err)?;
-            let detail = env.new_string(event.detail).map_err(err)?;
+            let text = env.new_string(event.text)?;
+            let detail = env.new_string(event.detail)?;
             let object = env.new_object(&class, "(JIIJLjava/lang/String;Ljava/lang/String;)V", &[
                 (event.browser as jlong).into(),
                 (event.kind as jint).into(),
@@ -179,8 +178,8 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_pollE
                 event.value.into(),
                 (&text).into(),
                 (&detail).into(),
-            ]).map_err(err)?;
-            env.set_object_array_element(&array, index as i32, object).map_err(err)?;
+            ])?;
+            env.set_object_array_element(&array, index as i32, object)?;
             env.delete_local_ref(text).ok();
             env.delete_local_ref(detail).ok();
         }
@@ -222,7 +221,7 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_takeF
                 4
             }
         };
-        env.set_long_array_region(&out, 0, &values).map_err(|e| e.to_string())?;
+        env.set_long_array_region(&out, 0, &values)?;
         Ok(kind)
     })
 }

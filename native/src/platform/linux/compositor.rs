@@ -2,7 +2,7 @@
 //! window commits arrives here as a buffer: shared memory, or a dmabuf when the game's GPU can import it.
 
 use super::{DmaBufFrame, ShmFrame, Slots, TITLE_PREFIX};
-use crate::engine::{self, BrowserId};
+use crate::engine::{self, BrowserId, Error};
 use crate::event::{Event, EventKind, info, push, warn};
 use crate::input::{MouseButton, Pointer};
 use smithay::backend::allocator::{dmabuf::Dmabuf, Format, Fourcc, Modifier};
@@ -27,6 +27,7 @@ use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, ToplevelSurfac
 use smithay::wayland::shm::{with_buffer_contents, ShmHandler, ShmState};
 use smithay::{delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell};
 use std::collections::HashMap;
+use std::error;
 use std::fs;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
@@ -56,10 +57,9 @@ impl Compositor {
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("wry-compositor".into())
-            .spawn(move || run(socket, slots, render_node, formats, ready_tx))
-            .map_err(|e| e.to_string())?;
+            .spawn(move || run(socket, slots, render_node, formats, ready_tx))?;
         let (commands, stop) = ready_rx.recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "The compositor did not start".to_string())??;
+            .map_err(|_| Error::StartTimeout("The compositor"))??;
         Ok(Self { commands, stop, thread: Some(thread) })
     }
 
@@ -400,10 +400,14 @@ delegate_output!(State);
 
 type Ready = engine::Result<(channel::Sender<Command>, LoopSignal)>;
 
+fn failed(error: impl error::Error + Send + Sync + 'static) -> Error {
+    Error::Compositor(Box::new(error))
+}
+
 fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec<(u32, u64)>, ready: mpsc::Sender<Ready>) {
     let setup = || -> engine::Result<(EventLoop<'static, State>, State)> {
-        let event_loop: EventLoop<State> = EventLoop::try_new().map_err(|e| e.to_string())?;
-        let display: Display<State> = Display::new().map_err(|e| e.to_string())?;
+        let event_loop: EventLoop<State> = EventLoop::try_new().map_err(failed)?;
+        let display: Display<State> = Display::new().map_err(failed)?;
         let dh = display.handle();
 
         let mut dmabuf = DmabufState::new();
@@ -427,7 +431,7 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
-        seat.add_keyboard(XkbConfig::default(), 400, 30).map_err(|e| e.to_string())?;
+        seat.add_keyboard(XkbConfig::default(), 400, 30).map_err(failed)?;
         seat.add_pointer();
 
         let output = Output::new("liquidbounce".into(), PhysicalProperties {
@@ -463,22 +467,22 @@ fn run(socket: PathBuf, slots: Slots, render_node: Option<PathBuf>, formats: Vec
         };
 
         std::fs::remove_file(&socket).ok();
-        let listener = ListeningSocket::bind_absolute(socket.clone()).map_err(|e| format!("{}: {e}", socket.display()))?;
+        let listener = ListeningSocket::bind_absolute(socket.clone()).map_err(failed)?;
         let handle = event_loop.handle();
         handle.insert_source(Generic::new(listener, Interest::READ, Mode::Level), |_, listener, state: &mut State| {
             while let Ok(Some(stream)) = listener.accept() {
                 state.display.insert_client(stream, Arc::new(ClientState::default())).ok();
             }
             Ok(PostAction::Continue)
-        }).map_err(|e| e.to_string())?;
+        }).map_err(|inserted| failed(inserted.error))?;
         handle.insert_source(Generic::new(display, Interest::READ, Mode::Level), |_, display, state| {
             unsafe { display.get_mut().dispatch_clients(state).ok() };
             Ok(PostAction::Continue)
-        }).map_err(|e| e.to_string())?;
+        }).map_err(|inserted| failed(inserted.error))?;
         handle.insert_source(Timer::from_duration(Duration::from_millis(4)), |_, _, state| {
             state.frame_callbacks();
             TimeoutAction::ToDuration(Duration::from_millis(4))
-        }).map_err(|e| e.to_string())?;
+        }).map_err(|inserted| failed(inserted.error))?;
         Ok((event_loop, state))
     };
 

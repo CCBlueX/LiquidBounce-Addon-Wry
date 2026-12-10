@@ -6,7 +6,7 @@
 mod browser;
 mod navigation;
 
-use crate::engine::{self, BrowserId, BrowserOptions, StartOptions};
+use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::event::info;
 use crate::frame::Frame;
 use crate::input::{Key, Pointer};
@@ -36,7 +36,7 @@ pub struct Engine {
 impl Engine {
     pub fn start(options: StartOptions) -> engine::Result<Self> {
         let mtm = MainThreadMarker::new()
-            .ok_or("Wry has to run on the main thread, which the launcher gives the game with -XstartOnFirstThread")?;
+            .ok_or(Error::NotMainThread)?;
 
         // WebKit then sends the page as layers into this process instead of showing it through the window server.
         // The registration domain is never written to disk.

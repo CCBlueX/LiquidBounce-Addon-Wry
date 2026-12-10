@@ -1135,6 +1135,7 @@ dependencies = [
  "png",
  "serde_json",
  "smithay",
+ "thiserror 2.0.21",
  "webkit2gtk",
  "webview2-com",
  "windows",
