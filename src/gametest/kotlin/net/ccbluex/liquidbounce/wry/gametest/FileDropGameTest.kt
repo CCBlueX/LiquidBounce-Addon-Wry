@@ -11,7 +11,6 @@ import org.lwjgl.sdl.SDLVideo
 import org.lwjgl.sdl.SDL_Event
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil
-import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,7 +31,7 @@ private val RECORDING_PAGE = page(
                 const report = [++drops, [...seen], event.dataTransfer.types, file.name];
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-                history.replaceState(null, '', '#' + [...report, hex].join('|'));
+                history.replaceState(null, '', '#' + [...report, hex].join(';'));
             }
         });
     }
@@ -41,8 +40,7 @@ private val RECORDING_PAGE = page(
 
 private val UNHANDLING_PAGE = page("addEventListener('dragenter', () => history.replaceState(null, '', '#entered'));")
 
-private fun page(script: String) =
-    "data:text/html," + URLEncoder.encode("<script>$script</script>", Charsets.UTF_8).replace("+", "%20")
+private fun page(script: String) = TestPages.serve("<script>$script</script>")
 
 class FileDropGameTest : FabricClientGameTest {
 
@@ -97,7 +95,7 @@ class FileDropGameTest : FabricClientGameTest {
     }
 
     private fun report(file: Path) =
-        "#1|dragenter,dragover,drop|Files|${file.name}|${HexFormat.of().formatHex(Files.readAllBytes(file))}"
+        "#1;dragenter,dragover,drop;Files;${file.name};${HexFormat.of().formatHex(Files.readAllBytes(file))}"
 
     private fun ClientGameTestContext.dropFile(path: ByteBuffer, x: Int, y: Int) = runOnClient<RuntimeException> { mc ->
         val window = mc.window

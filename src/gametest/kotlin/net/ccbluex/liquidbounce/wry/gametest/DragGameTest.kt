@@ -7,9 +7,8 @@ import net.ccbluex.liquidbounce.integration.backend.browser.BrowserState
 import net.ccbluex.liquidbounce.integration.backend.browser.BrowserViewport
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
-import java.net.URLEncoder
 
-private val PAGE = "data:text/html," + URLEncoder.encode(
+private val PAGE = TestPages.serve(
     """
     <div id="source" draggable="true" style="position: fixed; left: 50px; top: 50px; width: 150px; height: 150px"></div>
     <div id="target" style="position: fixed; left: 450px; top: 250px; width: 300px; height: 200px"></div>
@@ -21,9 +20,8 @@ private val PAGE = "data:text/html," + URLEncoder.encode(
         history.replaceState(null, '', '#' + event.dataTransfer.getData('text/plain'));
     });
     </script>
-    """.trimIndent(),
-    Charsets.UTF_8
-).replace("+", "%20")
+    """.trimIndent()
+)
 
 class DragGameTest : FabricClientGameTest {
 
