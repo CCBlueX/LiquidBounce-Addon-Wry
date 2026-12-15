@@ -7,16 +7,16 @@ import net.ccbluex.liquidbounce.integration.backend.browser.BrowserSettings
 import net.ccbluex.liquidbounce.integration.backend.browser.BrowserViewport
 import net.ccbluex.liquidbounce.integration.backend.input.InputAcceptor
 import net.ccbluex.liquidbounce.integration.task.TaskManager
-import net.ccbluex.liquidbounce.utils.client.env
 import net.ccbluex.liquidbounce.utils.client.error.ErrorHandler
+import net.ccbluex.liquidbounce.utils.client.mc
 import net.ccbluex.liquidbounce.utils.kotlin.sortedInsert
+import net.ccbluex.liquidbounce.utils.render.refreshRate
+import net.ccbluex.liquidbounce.wry.browser.PointerGrab
 import net.ccbluex.liquidbounce.wry.browser.WryBrowser
 import net.ccbluex.liquidbounce.wry.frame.FrameImporter
+import net.ccbluex.liquidbounce.wry.frame.GpuFrames
 import net.ccbluex.liquidbounce.wry.natives.WryNative
 import org.apache.logging.log4j.LogManager
-
-private val isBrowserAccelerationDisabled = env("LB_BROWSER_DISABLE_ACCELERATION",
-    "net.ccbluex.liquidbounce.browser.disableAcceleration")?.toBoolean() ?: false
 
 /**
  * Shows the client's pages in the web view of the system: WebView2 on Windows, WKWebView on macOS and WebKitGTK on
@@ -34,26 +34,27 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     override val browsers = mutableListOf<WryBrowser>()
     override val supportsIncognito = true
 
+    internal val pointerGrab = PointerGrab { browsers }
+
     internal var gpuImporter: FrameImporter? = null
         private set
 
-    private var lastBrowserId = 0L
-
-    internal fun nextBrowserId() = ++lastBrowserId
-
     override fun makeDependenciesAvailable(taskManager: TaskManager, whenAvailable: () -> Unit) {
-        WryNative.missingDependency?.let {
+        WebKitGtk.missingDependency?.let {
             ErrorHandler.fatal(
-                error = IllegalStateException(
-                    "Wry needs $it. Hold Shift while the client starts to choose another browser."
-                ),
+                error = IllegalStateException("Wry needs $it"),
+                quickFix = WryQuickFixes.WEBKITGTK_MISSING,
                 needToReport = false
             )
         }
         runCatching {
             WryNative.load(folder.resolve("natives"))
         }.onFailure {
-            ErrorHandler.fatal(error = it, additionalMessage = "Loading Wry")
+            ErrorHandler.fatal(
+                error = it,
+                quickFix = WryQuickFixes.LIBRARY_NOT_LOADED,
+                additionalMessage = "Loading Wry"
+            )
         }
         whenAvailable()
     }
@@ -63,18 +64,23 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
             return
         }
 
-        val importer = if (isBrowserAccelerationDisabled) null else FrameImporter.create()
+        val importer = if (GpuFrames.isWanted) FrameImporter.create() else null
         gpuImporter = importer
         runCatching {
-            WryNative.start(
-                folder.resolve("data").absolutePath,
-                importer != null,
-                importer?.renderNode,
-                importer?.formats ?: LongArray(0)
-            )
+            if (!WryNative.isStarted()) {
+                WryNative.start(
+                    folder.resolve("data").absolutePath,
+                    importer != null,
+                    importer?.renderNode,
+                    importer?.formats ?: LongArray(0),
+                    refreshRate.toInt()
+                )
+            } else if (importer == null && !WryNative.useMemoryFrames()) {
+                logger.error("Pages can't be shown, restart the game")
+            }
         }.onFailure {
             // The client's startup task would drop it silently
-            ErrorHandler.fatal(error = it, additionalMessage = "Starting Wry")
+            ErrorHandler.fatal(error = it, quickFix = WryQuickFixes.of(it), additionalMessage = "Starting Wry")
         }
         isInitialized = true
         pollEvents()
@@ -88,11 +94,16 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     }
 
     override fun stop() {
-        browsers.toList().forEach(WryBrowser::close)
-        if (isInitialized) {
+        val wasInitialized = isInitialized
+        release()
+        if (wasInitialized) {
             WryNative.stop()
-            isInitialized = false
         }
+    }
+
+    override fun release() {
+        browsers.toList().forEach(WryBrowser::close)
+        isInitialized = false
         gpuImporter?.close()
         gpuImporter = null
     }
@@ -114,16 +125,17 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
         }
     }
 
-    internal fun useMemoryFrames() {
-        val importer = gpuImporter ?: return
+    internal fun useMemoryFrames(): Boolean {
+        val importer = gpuImporter ?: return true
+        if (!WryNative.useMemoryFrames()) {
+            return false
+        }
+
         gpuImporter = null
         browsers.forEach(WryBrowser::dropGpuFrame)
         importer.close()
-        if (WryNative.useMemoryFrames()) {
-            logger.warn("Pages reach the game through memory from now on")
-        } else {
-            logger.error("Pages can't be shown, start the game with LB_BROWSER_DISABLE_ACCELERATION=true")
-        }
+        logger.warn("Pages reach the game through memory from now on")
+        return true
     }
 
     private fun pollEvents() {
@@ -152,7 +164,14 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
     ) = WryBrowser(this, url, position, settings, priority, incognito, inputAcceptor)
         .apply { browsers.sortedInsert(this, WryBrowser::priority) }
 
+    fun dropFiles(paths: List<String>, windowX: Float, windowY: Float) {
+        val x = windowX.toDouble() * mc.window.width / mc.window.screenWidth
+        val y = windowY.toDouble() * mc.window.height / mc.window.screenHeight
+        browsers.firstOrNull { it.acceptsInputAt(x, y) }?.dropFiles(paths, x, y)
+    }
+
     internal fun removeBrowser(browser: WryBrowser) {
+        pointerGrab.forget(browser)
         browsers.remove(browser)
     }
 

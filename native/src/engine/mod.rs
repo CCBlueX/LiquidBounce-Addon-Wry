@@ -4,6 +4,8 @@ mod error;
 
 use crate::frame::Frame;
 use crate::input::{Key, Pointer};
+use crate::page;
+use log::warn;
 pub use error::{Error, Result};
 use std::path::PathBuf;
 use wry::WebView;
@@ -19,6 +21,7 @@ pub struct StartOptions {
     pub render_node: Option<PathBuf>,
     /// Linux: DRM fourcc and modifier pairs the game can import, empty for the common ones.
     pub formats: Vec<(u32, u64)>,
+    pub refresh_rate: u32,
 }
 
 pub struct BrowserOptions {
@@ -91,5 +94,14 @@ pub trait Browser {
 
     fn zoom(&self, zoom: f64) {
         self.webview().zoom(zoom).ok();
+    }
+
+    fn drop_files(&self, x: f64, y: f64, files: &[PathBuf]) {
+        match page::drop_script(x, y, files) {
+            Ok(script) => {
+                self.webview().evaluate_script(&script).ok();
+            }
+            Err(error) => warn!("Files could not be dropped: {error}"),
+        }
     }
 }

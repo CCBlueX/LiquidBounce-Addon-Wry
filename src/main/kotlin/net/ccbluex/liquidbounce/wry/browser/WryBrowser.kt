@@ -19,6 +19,7 @@ import net.ccbluex.liquidbounce.integration.backend.input.InputListener
 import net.ccbluex.liquidbounce.utils.client.mc
 import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
 import net.ccbluex.liquidbounce.wry.frame.Frame
+import net.ccbluex.liquidbounce.wry.frame.GpuFrames
 import net.ccbluex.liquidbounce.wry.natives.WryEvent
 import net.ccbluex.liquidbounce.wry.natives.WryNative
 import net.minecraft.client.gui.render.TextureSetup
@@ -43,7 +44,7 @@ internal class WryBrowser(
     inputAcceptor: InputAcceptor? = null
 ) : Browser, InputHandler {
 
-    internal val id = backend.nextBrowserId()
+    internal val id = WryNative.nextBrowserId()
 
     private val logger = LogManager.getLogger("LiquidBounce/WryBrowser/${System.identityHashCode(this)}")
 
@@ -187,7 +188,7 @@ internal class WryBrowser(
             is Frame.Pixels -> upload(frame)
             is Frame.Buffer -> {
                 val importer = backend.gpuImporter ?: return
-                val texture = importer.texture(frame) ?: return backend.useMemoryFrames()
+                val texture = importer.texture(frame) ?: return GpuFrames.fail()
                 shownBuffer = frame.id
                 shown = BrowserTexture(
                     TextureSetup.singleTexture(texture, sampler), viewport.width, viewport.height, importer.bgra
@@ -257,6 +258,9 @@ internal class WryBrowser(
 
     override fun mouseClicked(mouseX: Double, mouseY: Double, mouseButton: Int) {
         val button = WryInput.mouseButton(mouseButton) ?: return
+        if (!backend.pointerGrab.press(this, viewport.x + mouseX, viewport.y + mouseY)) {
+            return
+        }
         val (x, y) = viewport.transformMouse(mouseX, mouseY, GlobalBrowserSettings.quality)
 
         native {
@@ -267,12 +271,18 @@ internal class WryBrowser(
 
     override fun mouseReleased(mouseX: Double, mouseY: Double, mouseButton: Int) {
         val button = WryInput.mouseButton(mouseButton) ?: return
+        if (!backend.pointerGrab.release(this)) {
+            return
+        }
         val (x, y) = viewport.transformMouse(mouseX, mouseY, GlobalBrowserSettings.quality)
 
         native { WryNative.mouseButton(id, x.toDouble(), y.toDouble(), button, false) }
     }
 
     override fun mouseMoved(mouseX: Double, mouseY: Double) {
+        if (!backend.pointerGrab.allowsMove(this)) {
+            return
+        }
         val (x, y) = viewport.transformMouse(mouseX, mouseY, GlobalBrowserSettings.quality)
 
         native { WryNative.mouseMove(id, x.toDouble(), y.toDouble()) }
@@ -282,6 +292,16 @@ internal class WryBrowser(
         val (x, y) = viewport.transformMouse(mouseX, mouseY, GlobalBrowserSettings.quality)
 
         native { WryNative.mouseScroll(id, x.toDouble(), y.toDouble(), delta) }
+    }
+
+    internal fun acceptsInputAt(x: Double, y: Double) =
+        visible && inputListener?.acceptor?.acceptsInput() == true &&
+            x >= viewport.x && x < viewport.x + viewport.width &&
+            y >= viewport.y && y < viewport.y + viewport.height
+
+    internal fun dropFiles(paths: List<String>, x: Double, y: Double) {
+        val (localX, localY) = viewport.transform(x, y)
+        native { WryNative.dropFiles(id, localX, localY, paths.toTypedArray()) }
     }
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int) = native {

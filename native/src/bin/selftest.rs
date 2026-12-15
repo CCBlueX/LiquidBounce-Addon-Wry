@@ -17,8 +17,10 @@ html, body { margin: 0; background: transparent; font: 16px sans-serif; }
 #text { position: absolute; left: 40px; top: 300px; width: 300px; height: 40px; }
 #link { position: absolute; left: 40px; top: 400px; font-size: 32px; }
 #panel { position: absolute; left: 400px; top: 100px; width: 200px; height: 100px; background: rgba(0, 0, 255, 0.5); }
+#source { position: absolute; left: 650px; top: 300px; width: 100px; height: 80px; }
+#zone { position: absolute; left: 500px; top: 450px; width: 250px; height: 120px; }
 </style></head><body>
-<div id="marker"></div><div id="panel"></div>
+<div id="marker"></div><div id="panel"></div><div id="source" draggable="true"></div><div id="zone"></div>
 <input id="text"><a id="link" href="#linked">a link</a>
 <script>
 console.log(`ready ${innerWidth}x${innerHeight}`);
@@ -30,7 +32,31 @@ addEventListener('keydown', (e) => console.log(`keydown:${e.key}:${e.code}:${e.c
 addEventListener('mousedown', (e) => console.log(`mousedown:${e.button}:${e.clientX}:${e.clientY}`));
 addEventListener('wheel', (e) => console.log('wheel:' + Math.sign(e.deltaY)));
 addEventListener('resize', () => console.log(`resize ${innerWidth}x${innerHeight}`));
+for (const type of ['dragenter', 'dragover']) addEventListener(type, (e) => e.preventDefault());
+source.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', 'moved'); console.log('dragstart'); });
+zone.addEventListener('drop', (e) => console.log('page-drop:' + e.dataTransfer.getData('text/plain')));
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  if (!e.dataTransfer.files.length) return;
+  const file = e.dataTransfer.files[0];
+  console.log(`drop:${e.dataTransfer.files.length}:${file.name}:${(await file.text()).trim()}`);
+});
 console.warn('a warning');
+</script></body></html>"##;
+
+const ANIMATED_PAGE: &str = r##"<!doctype html>
+<html><head><title>animated</title><style>
+html, body { margin: 0; background: transparent; }
+#box { position: absolute; top: 100px; width: 64px; height: 64px; background: #0f0; }
+</style></head><body><div id="box"></div>
+<script>
+let frames = 0;
+function draw() {
+    frames++;
+    box.style.left = (frames % 700) + 'px';
+    requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
 </script></body></html>"##;
 
 fn serve() -> String {
@@ -44,7 +70,13 @@ fn serve() -> String {
                 let mut request = String::new();
                 reader.read_line(&mut request).ok();
                 while reader.read_line(&mut String::new()).map(|n| n > 2).unwrap_or(false) {}
-                let (status, body) = if request.starts_with("GET /missing") { ("404 Not Found", "missing") } else { ("200 OK", PAGE) };
+                let (status, body) = if request.starts_with("GET /missing") {
+                    ("404 Not Found", "missing")
+                } else if request.starts_with("GET /animated") {
+                    ("200 OK", ANIMATED_PAGE)
+                } else {
+                    ("200 OK", PAGE)
+                };
                 let mut stream = &stream;
                 write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()).ok();
@@ -60,11 +92,14 @@ struct Test {
     failures: Vec<String>,
     out: PathBuf,
     frames: u64,
+    updating: Duration,
 }
 
 impl Test {
     fn pump(&mut self) {
+        let started = Instant::now();
         self.engine.update();
+        self.updating += started.elapsed();
         for event in take_events() {
             match event.kind {
                 EventKind::Log => println!("  log[{}] {}", event.code, event.text),
@@ -318,7 +353,7 @@ fn main() {
 
     install_logger();
     let started = Instant::now();
-    let engine = match Engine::start(StartOptions { data_dir: data_dir.clone(), gpu_frames, render_node: None, formats: Vec::new() }) {
+    let engine = match Engine::start(StartOptions { data_dir: data_dir.clone(), gpu_frames, render_node: None, formats: Vec::new(), refresh_rate: 144 }) {
         Ok(engine) => engine,
         Err(error) => {
             println!("FAILED: start: {error}");
@@ -326,7 +361,7 @@ fn main() {
         }
     };
     println!("ok: started in {} ms", started.elapsed().as_millis());
-    let mut test = Test { engine, events: Vec::new(), failures: Vec::new(), out, frames: 0 };
+    let mut test = Test { engine, events: Vec::new(), failures: Vec::new(), out, frames: 0, updating: Duration::ZERO };
 
     let (width, height) = (800, 600);
     let browser = 1;
@@ -418,6 +453,29 @@ fn main() {
         browser.zoom(1.0);
     });
 
+    let dropped = std::env::temp_dir().join(format!("liquidbounce-wry-drop-{}.txt", std::process::id()));
+    std::fs::write(&dropped, "dropped äöü").unwrap();
+    test.events.clear();
+    let files = vec![dropped.clone()];
+    test.engine.with_browser(browser, move |browser| browser.drop_files(300.0, 200.0, &files));
+    let name = dropped.file_name().unwrap().to_string_lossy().to_string();
+    test.console(&format!("drop:1:{name}:dropped äöü"));
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        test.pump();
+    }
+    test.check(!test.events.iter().any(|e| e.kind == EventKind::Url), "the page stays after a drop");
+    std::fs::remove_file(&dropped).ok();
+
+    test.input(browser, Pointer::Move, 700.0, 340.0);
+    test.input(browser, Pointer::Button(MouseButton::Left, true), 700.0, 340.0);
+    for step in 1..=10 {
+        test.input(browser, Pointer::Move, 700.0 - step as f64 * 8.0, 340.0 + step as f64 * 17.0);
+    }
+    test.input(browser, Pointer::Button(MouseButton::Left, false), 620.0, 510.0);
+    test.console("dragstart");
+    test.console("page-drop:moved");
+
     let missing = format!("{base}/missing");
     test.engine.with_browser(browser, move |browser| browser.navigate(&missing));
     if let Some(loaded) = test.wait_for("missing page loaded", Duration::from_secs(10), |e| e.kind == EventKind::Loaded) {
@@ -450,7 +508,37 @@ fn main() {
     test.wait_for("incognito page loaded", Duration::from_secs(20),
         move |e| e.kind == EventKind::Loaded && e.browser == incognito);
     test.frame(incognito, 320, 240);
+    if gpu_frames && !cfg!(target_os = "linux") {
+        let switched = test.engine.use_memory_frames();
+        test.check(switched, "frames go through memory on request");
+        let started = Instant::now();
+        let mut arrived = false;
+        while !arrived && started.elapsed() < Duration::from_secs(10) {
+            arrived = matches!(test.engine.take_frame(incognito), Some(Frame::Pixels { .. }));
+            test.pump();
+        }
+        test.check(arrived, "a page that didn't change arrives through memory");
+    }
     test.engine.close(incognito);
+
+    let animated = 3;
+    test.engine.open(animated, BrowserOptions {
+        url: format!("{base}/animated"), width, height, zoom: 1.0, incognito: false, fps: 144,
+    }).unwrap();
+    test.wait_for("animated page loaded", Duration::from_secs(20),
+        move |e| e.kind == EventKind::Loaded && e.browser == animated);
+    test.frame(animated, width, height);
+    let (started, before, updating) = (Instant::now(), test.frames, test.updating);
+    while started.elapsed() < Duration::from_secs(3) {
+        if test.engine.take_frame(animated).is_some() {
+            test.frames += 1;
+        }
+        test.pump();
+    }
+    let drawn = test.frames - before;
+    println!("info: {drawn} frames in 3 s of an animated page, {} ms of them in update", (test.updating - updating).as_millis());
+    test.check(drawn >= 30, "an animated page draws at least 10 frames a second");
+    test.engine.close(animated);
 
     if gpu_frames && cfg!(not(target_os = "linux")) {
         test.engine.use_memory_frames();

@@ -1,7 +1,8 @@
 //! macOS: WKWebViews through Wry, on the main thread, which is the game's render thread.
 //!
 //! WebKit hands the page to this process as a tree of layers (its remote layer tree), which CARenderer draws into
-//! an IOSurface the game binds. Where that doesn't work, pages are copied out with `takeSnapshot`.
+//! an IOSurface the game binds, or that is copied into memory. Where that doesn't work, pages are copied out with
+//! `takeSnapshot`.
 
 mod browser;
 mod navigation;
@@ -18,10 +19,6 @@ use objc2_foundation::{NSDictionary, NSNumber, NSString, NSUserDefaults};
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::time::{Duration, Instant};
-
-/// How long a frame may wait for WebKit's work on the main run loop, which the page's frame rate depends on.
-const RUN_LOOP_BUDGET: Duration = Duration::from_millis(4);
 
 pub struct Engine {
     mtm: MainThreadMarker,
@@ -72,12 +69,6 @@ impl engine::Engine for Engine {
                 break;
             }
         }
-        if self.browsers.values().any(Browser::is_due) {
-            let until = Instant::now() + RUN_LOOP_BUDGET;
-            while let Some(left) = until.checked_duration_since(Instant::now()) {
-                CFRunLoop::run_in_mode(mode, left.as_secs_f64(), true);
-            }
-        }
         for browser in self.browsers.values_mut() {
             browser.update(self.mtm);
         }
@@ -92,8 +83,8 @@ impl engine::Engine for Engine {
     }
 
     fn open(&mut self, id: BrowserId, options: BrowserOptions) -> engine::Result<()> {
-        let gpu = self.gpu_frames.then(|| (self.device.clone().unwrap(), self.queue.clone().unwrap()));
-        let browser = Browser::create(id, &options, gpu, self.mtm)?;
+        let gpu = self.device.clone().zip(self.queue.clone());
+        let browser = Browser::create(id, &options, gpu, self.gpu_frames, self.mtm)?;
         self.browsers.insert(id, browser);
         Ok(())
     }

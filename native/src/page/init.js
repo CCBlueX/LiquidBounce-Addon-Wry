@@ -37,6 +37,53 @@
     // The page's own handlers still run; native menus can't be shown and would block the game on macOS
     addEventListener('contextmenu', (event) => event.preventDefault(), { capture: true });
 
+    let pending = null;
+    let drag = null;
+    let over = null;
+    const fire = (target, type, event) => target.dispatchEvent(new DragEvent(type, {
+        bubbles: true, cancelable: true, composed: true, clientX: event.clientX, clientY: event.clientY,
+        screenX: event.screenX, screenY: event.screenY, dataTransfer: drag.transfer
+    }));
+    addEventListener('dragstart', (event) => {
+        if (event.isTrusted) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+    addEventListener('mousedown', (event) => {
+        const source = event.button === 0 && event.target instanceof Element
+            ? event.target.closest('[draggable="true"]') : null;
+        pending = source && { source, x: event.clientX, y: event.clientY };
+    }, true);
+    addEventListener('mousemove', (event) => {
+        if (pending && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > 4) {
+            drag = { source: pending.source, transfer: new DataTransfer(), accepted: false };
+            pending = null;
+            if (!fire(drag.source, 'dragstart', event)) {
+                drag = null;
+            }
+        }
+        if (!drag) return;
+        event.stopImmediatePropagation();
+        fire(drag.source, 'drag', event);
+        const target = document.elementFromPoint(event.clientX, event.clientY);
+        if (target !== over) {
+            if (target) fire(target, 'dragenter', event);
+            if (over) fire(over, 'dragleave', event);
+            over = target;
+        }
+        drag.accepted = over ? !fire(over, 'dragover', event) : false;
+    }, true);
+    addEventListener('mouseup', (event) => {
+        pending = null;
+        if (!drag) return;
+        event.stopImmediatePropagation();
+        if (over) fire(over, drag.accepted ? 'drop' : 'dragleave', event);
+        fire(drag.source, 'dragend', event);
+        drag = null;
+        over = null;
+    }, true);
+
     let cursor = 'default';
     addEventListener('mousemove', (event) => {
         const next = cursorOf(event.target);

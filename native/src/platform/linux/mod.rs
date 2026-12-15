@@ -2,6 +2,7 @@
 
 mod compositor;
 mod gtk;
+mod vblank;
 
 use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
 use crate::frame::{Frame, PixelSlot};
@@ -17,6 +18,8 @@ use std::sync::{Arc, Mutex};
 
 /// Windows are titled with this and their browser's id.
 const TITLE_PREFIX: &str = "liquidbounce-wry-";
+
+const OUTPUT_SIZE_MM: (i32, i32) = (527, 296);
 
 struct DmaBufFrame {
     id: u64,
@@ -38,6 +41,7 @@ pub struct Engine {
     compositor: Compositor,
     gtk: Gtk,
     slots: Slots,
+    gpu_frames: bool,
 }
 
 fn socket_path() -> engine::Result<PathBuf> {
@@ -65,7 +69,10 @@ impl engine::Engine for Engine {
         }
         let slots = Slots::default();
         let render_node = options.render_node.filter(|_| options.gpu_frames);
-        let mut compositor = Compositor::start(&socket, slots.clone(), render_node.as_deref(), options.formats)?;
+        let gpu_frames = render_node.is_some();
+        vblank::install(options.refresh_rate);
+        let mut compositor = Compositor::start(&socket, slots.clone(), render_node.as_deref(), options.formats,
+            options.refresh_rate)?;
         let gtk = match Gtk::start(&socket, options.data_dir, compositor.sender()) {
             Ok(gtk) => gtk,
             Err(error) => {
@@ -75,7 +82,7 @@ impl engine::Engine for Engine {
         };
         info!("WebKitGTK {}.{}.{} on {}", webkit_version().0, webkit_version().1, webkit_version().2,
             socket.display());
-        Ok(Self { compositor, gtk, slots })
+        Ok(Self { compositor, gtk, slots, gpu_frames })
     }
 
     fn stop(&mut self) {
@@ -85,7 +92,7 @@ impl engine::Engine for Engine {
     }
 
     fn use_memory_frames(&mut self) -> bool {
-        false
+        !self.gpu_frames
     }
 
     fn open(&mut self, id: BrowserId, options: BrowserOptions) -> engine::Result<()> {

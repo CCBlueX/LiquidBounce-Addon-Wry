@@ -5,10 +5,11 @@ use crate::input::{Key, MouseButton, Pointer};
 #[cfg(target_os = "macos")]
 use crate::platform::bind_io_surface;
 use crate::Engine;
-use jni::objects::{JClass, JLongArray, JObject, JString};
+use jni::objects::{JClass, JLongArray, JObject, JObjectArray, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jobjectArray};
 use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 struct Shared(Option<Engine>);
@@ -52,7 +53,7 @@ fn string(env: &mut JNIEnv, value: &JString) -> engine::Result<String> {
 
 #[no_mangle]
 pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_start(mut env: JNIEnv, _: JClass, data_dir: JString,
-    gpu_frames: jboolean, render_node: JString, formats: JLongArray) {
+    gpu_frames: jboolean, render_node: JString, formats: JLongArray, refresh_rate: jint) {
     guard(&mut env, |env| {
         let mut shared = engine();
         if shared.0.is_some() {
@@ -65,9 +66,15 @@ pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_start
         let mut pairs = vec![0i64; length];
         env.get_long_array_region(&formats, 0, &mut pairs)?;
         let formats = pairs.as_chunks::<2>().0.iter().map(|&[code, modifier]| (code as u32, modifier as u64)).collect();
-        shared.0 = Some(Engine::start(StartOptions { data_dir, gpu_frames: gpu_frames != 0, render_node, formats })?);
+        shared.0 = Some(Engine::start(StartOptions { data_dir, gpu_frames: gpu_frames != 0, render_node, formats,
+            refresh_rate: refresh_rate.max(1) as u32 })?);
         Ok(())
     })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_isStarted(_env: JNIEnv, _: JClass) -> jboolean {
+    engine().0.is_some() as jboolean
 }
 
 #[no_mangle]
@@ -170,6 +177,20 @@ browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_focus() => |br
 browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_key(pressed: jboolean, keycode: jint, scancode: jint,
     modifiers: jint) => |browser| browser.key(&Key { pressed: pressed != 0, keycode, scancode, modifiers }));
 browser_call!(Java_net_ccbluex_liquidbounce_wry_natives_WryNative_text(text: JString) => |browser| browser.text(&text));
+
+#[no_mangle]
+pub extern "system" fn Java_net_ccbluex_liquidbounce_wry_natives_WryNative_dropFiles(mut env: JNIEnv, _: JClass, id: jlong,
+    x: jdouble, y: jdouble, paths: JObjectArray) {
+    with_engine(&mut env, |engine, env| {
+        let mut files = Vec::new();
+        for index in 0..env.get_array_length(&paths)? {
+            let path = JString::from(env.get_object_array_element(&paths, index)?);
+            files.push(PathBuf::from(string(env, &path)?));
+        }
+        engine.with_browser(id as BrowserId, move |browser| browser.drop_files(x, y, &files));
+        Ok(())
+    })
+}
 
 /// Events since the last call as `WryEvent`s, or null when there are none.
 #[no_mangle]
