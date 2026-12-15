@@ -1,6 +1,10 @@
+import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
+import java.time.Duration
+
 plugins {
     alias(libs.plugins.fabric.loom)
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.detekt)
 }
 
 base {
@@ -46,10 +50,19 @@ loom.runs.named("clientGameTest") {
     // the log when CI is set.
     systemProperties.put("fabric.noGui", "true")
     environmentVars.put("CI", "true")
+    for (part in listOf("deeplearning", "chat", "discord")) {
+        systemProperties.put("net.ccbluex.liquidbounce.$part.skip", "true")
+    }
+    providers.gradleProperty("benchmark").orNull?.let { backend ->
+        systemProperties.put("net.ccbluex.liquidbounce.browser.backend", backend)
+        systemProperties.put("liquidbounce.wry.benchmark", backend)
+    }
 }
 
 tasks.named<JavaExec>("runClientGameTest") {
     maxHeapSize = "4G"
+    timeout = Duration.ofMinutes(20)
+    providers.gradleProperty("graphicsBackend").orNull?.let { args("--graphicsBackend", it) }
 }
 
 // Two things to leave alone here:
@@ -67,6 +80,10 @@ dependencies {
     implementation(libs.liquidbounce)
     // The client ships it
     compileOnly(libs.lwjgl.egl)
+
+    compileOnly(project(":native"))
+    localRuntime(project(":native"))
+    include(project(":native"))
 }
 
 configurations.all {
@@ -104,52 +121,6 @@ tasks.processResources {
     }
 }
 
-// The native library goes into the jar under natives/<os>-<arch>/. CI builds it for every platform and passes the
-// directory with -Pnatives=<dir>; without it, the library is built with cargo for this machine only.
-val nativesDir = providers.gradleProperty("natives").map { file(it) }
-val hostPlatform = run {
-    val os = System.getProperty("os.name").lowercase()
-    val arch = when (System.getProperty("os.arch")) {
-        "amd64", "x86_64" -> "x64"
-        "aarch64", "arm64" -> "arm64"
-        else -> System.getProperty("os.arch")
-    }
-    when {
-        os.contains("win") -> "windows-$arch"
-        os.contains("mac") -> "macos-$arch"
-        else -> "linux-$arch"
-    }
-}
-val nativeLibrary = when {
-    hostPlatform.startsWith("windows") -> "liquidbounce_wry.dll"
-    hostPlatform.startsWith("macos") -> "libliquidbounce_wry.dylib"
-    else -> "libliquidbounce_wry.so"
-}
-
-val cargoBuild = tasks.register<Exec>("cargoBuild") {
-    description = "Builds the native library for this machine."
-    onlyIf { !nativesDir.isPresent }
-    workingDir = file("native")
-    commandLine("cargo", "build", "--release")
-    inputs.dir("native/src")
-    inputs.files("native/Cargo.toml", "native/Cargo.lock")
-    outputs.file("native/target/release/$nativeLibrary")
-}
-
-val collectNatives = tasks.register<Sync>("collectNatives") {
-    dependsOn(cargoBuild)
-    into(layout.buildDirectory.dir("natives"))
-    if (nativesDir.isPresent) {
-        from(nativesDir)
-    } else {
-        from("native/target/release/$nativeLibrary") { into(hostPlatform) }
-    }
-}
-
-tasks.processResources {
-    from(collectNatives) { into("natives") }
-}
-
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     options.release = libs.versions.jdk.get().toInt()
@@ -164,6 +135,8 @@ java {
 }
 
 kotlin {
+    explicitApi()
+
     compilerOptions {
         jvmToolchain(libs.versions.jdk.get().toInt())
         // LiquidBounce is compiled with preview features, which marks its classes as pre-release
@@ -171,6 +144,21 @@ kotlin {
         // As in LiquidBounce, whose API uses them
         freeCompilerArgs.add("-Xcompanion-blocks-and-extensions")
     }
+
+    target.compilations.named("gametest") {
+        associateWith(target.compilations.getByName("main"))
+    }
+
+    @OptIn(ExperimentalAbiValidation::class)
+    abiValidation {
+        filters.exclude.byNames.add("net.ccbluex.liquidbounce.wry.mixin.**")
+    }
+}
+
+detekt {
+    config.setFrom(file("config/detekt/detekt.yml"))
+    buildUponDefaultConfig = true
+    source.from("src/gametest/kotlin")
 }
 
 tasks.jar {

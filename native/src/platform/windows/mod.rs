@@ -1,0 +1,275 @@
+//! Windows: WebView2 through Wry, in composition mode on a thread of its own. Each page draws into a composition
+//! visual that is never shown, and Windows.Graphics.Capture hands out every frame of it as a D3D11 texture.
+
+mod browser;
+
+use crate::engine::{self, BrowserId, BrowserOptions, Error, StartOptions};
+use crate::event::{EventKind, push_event};
+use crate::frame::{Frame, PixelSlot};
+use log::{info, warn};
+use browser::Browser;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::take_pwstr;
+use windows::core::{Interface, PCWSTR, PWSTR};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::System::{DispatcherQueue, DispatcherQueueController, DispatcherQueueHandler};
+use windows::UI::Composition::Compositor;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
+use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_STA,
+    DQTYPE_THREAD_CURRENT};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use wry::WebContext;
+
+/// What the capture thread and the render thread share of a browser.
+#[derive(Default)]
+struct Slot {
+    width: u32,
+    height: u32,
+    /// Shared textures by NT handle, the capture writes into the one neither shown nor newest.
+    ring: Vec<i64>,
+    newest: Option<usize>,
+    shown: Option<usize>,
+    /// Pixels when frames go through memory.
+    pixels: PixelSlot,
+}
+
+type Slots = Arc<Mutex<HashMap<BrowserId, Slot>>>;
+
+/// What lives on the WebView2 thread.
+struct State {
+    web_context: WebContext,
+    /// Of the first page, which the pages after it share.
+    environment: Option<ICoreWebView2Environment>,
+    compositor: Compositor,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    capture_device: IDirect3DDevice,
+    gpu_frames: bool,
+    slots: Slots,
+    browsers: HashMap<BrowserId, Browser>,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+pub struct Engine {
+    queue: DispatcherQueue,
+    thread: Option<std::thread::JoinHandle<()>>,
+    slots: Slots,
+}
+
+impl engine::Engine for Engine {
+    type Browser = Browser;
+
+    fn start(options: StartOptions) -> engine::Result<Self> {
+        let mut version = PWSTR::null();
+        if unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.is_err() || version.is_null() {
+            return Err(Error::NoRuntime);
+        }
+        info!("WebView2 runtime {}", take_pwstr(version));
+
+        let slots = Slots::default();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let thread_slots = slots.clone();
+        let thread = std::thread::Builder::new()
+            .name("wry-webview2".into())
+            .spawn(move || run(options, thread_slots, ready_tx))?;
+        let queue = ready_rx.recv_timeout(Duration::from_secs(30)).map_err(|_| Error::StartTimeout("WebView2"))??;
+        Ok(Self { queue, thread: Some(thread), slots })
+    }
+
+    fn stop(&mut self) {
+        let (done_tx, done_rx) = mpsc::channel();
+        self.run(move |state| {
+            for (_, browser) in state.browsers.drain() {
+                browser.close();
+            }
+            unsafe { PostQuitMessage(0) };
+            done_tx.send(()).ok();
+        });
+        if done_rx.recv_timeout(Duration::from_secs(5)).is_err() {
+            warn!("WebView2 did not stop in time");
+            return;
+        }
+        if let Some(thread) = self.thread.take() {
+            thread.join().ok();
+        }
+        self.slots.lock().unwrap().clear();
+    }
+
+    fn use_memory_frames(&mut self) -> bool {
+        self.run(|state| {
+            state.gpu_frames = false;
+            for browser in state.browsers.values_mut() {
+                browser.use_memory_frames();
+            }
+        });
+        true
+    }
+
+    fn open(&mut self, id: BrowserId, options: BrowserOptions) -> engine::Result<()> {
+        self.slots.lock().unwrap().insert(id, Slot::default());
+        self.run(move |state| {
+            match Browser::create(id, &options, state) {
+                Ok(browser) => {
+                    state.browsers.insert(id, browser);
+                }
+                Err(error) => push_event(id, EventKind::Failed, -1, options.url, error.to_string()),
+            }
+        });
+        Ok(())
+    }
+
+    fn close(&mut self, id: BrowserId) {
+        self.run(move |state| {
+            if let Some(browser) = state.browsers.remove(&id) {
+                browser.close();
+            }
+            state.slots.lock().unwrap().remove(&id);
+        });
+    }
+
+    fn with_browser(&mut self, id: BrowserId, task: impl FnOnce(&mut Browser) + Send + 'static) {
+        self.run(move |state| {
+            if let Some(browser) = state.browsers.get_mut(&id) {
+                task(browser);
+            }
+        });
+    }
+
+    fn take_frame(&mut self, id: BrowserId) -> Option<Frame> {
+        let mut slots = self.slots.lock().unwrap();
+        let slot = slots.get_mut(&id)?;
+        if let Some(index) = slot.newest.take() {
+            slot.shown = Some(index);
+            return Some(Frame::SharedTexture { handle: slot.ring[index], width: slot.width, height: slot.height });
+        }
+        slot.pixels.take()
+    }
+}
+
+impl Engine {
+    /// Runs `task` on the WebView2 thread.
+    fn run(&self, task: impl FnOnce(&mut State) + Send + 'static) {
+        let task = Mutex::new(Some(task));
+        let handler = DispatcherQueueHandler::new(move || {
+            if let Some(task) = task.lock().unwrap().take() {
+                STATE.with(|state| {
+                    if let Some(state) = state.borrow_mut().as_mut() {
+                        task(state);
+                    }
+                });
+            }
+            Ok(())
+        });
+        if !self.queue.TryEnqueue(&handler).unwrap_or(false) {
+            warn!("The WebView2 thread is gone");
+        }
+    }
+}
+
+fn create_device(driver: D3D_DRIVER_TYPE) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let mut device = None;
+    let mut context = None;
+    unsafe {
+        D3D11CreateDevice(None, driver, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION,
+            Some(&mut device), None, Some(&mut context))?;
+    }
+    Ok((device.unwrap(), context.unwrap()))
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+const WINDOW_CLASS: PCWSTR = windows::core::w!("LiquidBounceWry");
+
+fn run(options: StartOptions, slots: Slots, ready: mpsc::Sender<engine::Result<DispatcherQueue>>) {
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    let setup = || -> engine::Result<(DispatcherQueueController, State)> {
+        let controller = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })
+        }?;
+        let (device, context) = create_device(D3D_DRIVER_TYPE_HARDWARE)
+            .or_else(|_| create_device(D3D_DRIVER_TYPE_WARP))
+            ?;
+        let adapter = unsafe { device.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetDesc()) }
+            .map(|desc| String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_string())
+            .unwrap_or_default();
+        info!("Capturing pages on {adapter}");
+        let capture_device: IDirect3DDevice = unsafe {
+            CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)
+                .and_then(|d| d.cast())
+                ?
+        };
+        let compositor = Compositor::new()?;
+        std::fs::create_dir_all(&options.data_dir).ok();
+
+        unsafe {
+            let instance = GetModuleHandleW(None)?;
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance.into(),
+                lpszClassName: WINDOW_CLASS,
+                ..Default::default()
+            });
+        }
+
+        Ok((controller, State {
+            web_context: WebContext::new(Some(options.data_dir)),
+            environment: None,
+            compositor,
+            device,
+            context,
+            capture_device,
+            gpu_frames: options.gpu_frames,
+            slots,
+            browsers: HashMap::new(),
+        }))
+    };
+
+    let (controller, state) = match setup() {
+        Ok(setup) => setup,
+        Err(error) => {
+            ready.send(Err(error)).ok();
+            unsafe { CoUninitialize() };
+            return;
+        }
+    };
+    let queue = match controller.DispatcherQueue() {
+        Ok(queue) => queue,
+        Err(error) => {
+            ready.send(Err(error.into())).ok();
+            return;
+        }
+    };
+    STATE.with(|cell| *cell.borrow_mut() = Some(state));
+    ready.send(Ok(queue)).ok();
+
+    unsafe {
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+
+    STATE.with(|cell| cell.borrow_mut().take());
+    drop(controller);
+    unsafe { CoUninitialize() };
+}

@@ -2,22 +2,26 @@ package net.ccbluex.liquidbounce.wry
 
 import net.ccbluex.liquidbounce.features.addon.LiquidBounceAddon
 import net.ccbluex.liquidbounce.integration.backend.BrowserBackendProvider
+import net.ccbluex.liquidbounce.wry.backend.WebKitGtk
+import net.ccbluex.liquidbounce.wry.backend.WryBrowserBackend
+import net.ccbluex.liquidbounce.wry.frame.GpuFrames
+import net.ccbluex.liquidbounce.wry.natives.WryNative
 import org.apache.logging.log4j.LogManager
 
 /**
  * Offers the web view of the system, through Wry, as the browser of the client's interface, next to Chromium.
  */
-class WryAddon : LiquidBounceAddon() {
+public class WryAddon : LiquidBounceAddon() {
 
     override fun onInitialize() {
-        if (!WryNative.isSupported) {
+        if (!WryNative.isSupported()) {
             LogManager.getLogger("LiquidBounce/Wry").warn(
                 "Wry has no library for ${System.getProperty("os.name")} on ${System.getProperty("os.arch")}"
             )
             return
         }
 
-        val missing = WryNative.missingDependency
+        val missing = WebKitGtk.missingDependency
         registerBrowserBackend(
             BrowserBackendProvider(
                 "wry",
@@ -30,6 +34,7 @@ class WryAddon : LiquidBounceAddon() {
                 create = ::WryBrowserBackend
             )
         )
+        GpuFrames
     }
 
 }

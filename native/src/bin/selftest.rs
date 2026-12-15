@@ -1,7 +1,9 @@
 //! Drives the engine the way the game does and checks what comes back: `selftest [out dir]`.
 
-use liquidbounce_wry::api::{self, BrowserId, BrowserOptions, Event, EventKind, Frame, Key, MouseButton, Pointer,
-    StartOptions, MOD_CTRL, MOD_GUI};
+use liquidbounce_wry::engine::{Browser, BrowserId, BrowserOptions, Engine as _, StartOptions};
+use liquidbounce_wry::event::{install_logger, take_events, Event, EventKind};
+use liquidbounce_wry::frame::Frame;
+use liquidbounce_wry::input::{Key, MouseButton, Pointer, MOD_CTRL, MOD_GUI};
 use liquidbounce_wry::Engine;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -15,8 +17,10 @@ html, body { margin: 0; background: transparent; font: 16px sans-serif; }
 #text { position: absolute; left: 40px; top: 300px; width: 300px; height: 40px; }
 #link { position: absolute; left: 40px; top: 400px; font-size: 32px; }
 #panel { position: absolute; left: 400px; top: 100px; width: 200px; height: 100px; background: rgba(0, 0, 255, 0.5); }
+#source { position: absolute; left: 650px; top: 300px; width: 100px; height: 80px; }
+#zone { position: absolute; left: 500px; top: 450px; width: 250px; height: 120px; }
 </style></head><body>
-<div id="marker"></div><div id="panel"></div>
+<div id="marker"></div><div id="panel"></div><div id="source" draggable="true"></div><div id="zone"></div>
 <input id="text"><a id="link" href="#linked">a link</a>
 <script>
 console.log(`ready ${innerWidth}x${innerHeight}`);
@@ -28,7 +32,31 @@ addEventListener('keydown', (e) => console.log(`keydown:${e.key}:${e.code}:${e.c
 addEventListener('mousedown', (e) => console.log(`mousedown:${e.button}:${e.clientX}:${e.clientY}`));
 addEventListener('wheel', (e) => console.log('wheel:' + Math.sign(e.deltaY)));
 addEventListener('resize', () => console.log(`resize ${innerWidth}x${innerHeight}`));
+for (const type of ['dragenter', 'dragover']) addEventListener(type, (e) => e.preventDefault());
+source.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', 'moved'); console.log('dragstart'); });
+zone.addEventListener('drop', (e) => console.log('page-drop:' + e.dataTransfer.getData('text/plain')));
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  if (!e.dataTransfer.files.length) return;
+  const file = e.dataTransfer.files[0];
+  console.log(`drop:${e.dataTransfer.files.length}:${file.name}:${(await file.text()).trim()}`);
+});
 console.warn('a warning');
+</script></body></html>"##;
+
+const ANIMATED_PAGE: &str = r##"<!doctype html>
+<html><head><title>animated</title><style>
+html, body { margin: 0; background: transparent; }
+#box { position: absolute; top: 100px; width: 64px; height: 64px; background: #0f0; }
+</style></head><body><div id="box"></div>
+<script>
+let frames = 0;
+function draw() {
+    frames++;
+    box.style.left = (frames % 700) + 'px';
+    requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
 </script></body></html>"##;
 
 fn serve() -> String {
@@ -42,7 +70,13 @@ fn serve() -> String {
                 let mut request = String::new();
                 reader.read_line(&mut request).ok();
                 while reader.read_line(&mut String::new()).map(|n| n > 2).unwrap_or(false) {}
-                let (status, body) = if request.starts_with("GET /missing") { ("404 Not Found", "missing") } else { ("200 OK", PAGE) };
+                let (status, body) = if request.starts_with("GET /missing") {
+                    ("404 Not Found", "missing")
+                } else if request.starts_with("GET /animated") {
+                    ("200 OK", ANIMATED_PAGE)
+                } else {
+                    ("200 OK", PAGE)
+                };
                 let mut stream = &stream;
                 write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()).ok();
@@ -58,12 +92,15 @@ struct Test {
     failures: Vec<String>,
     out: PathBuf,
     frames: u64,
+    updating: Duration,
 }
 
 impl Test {
     fn pump(&mut self) {
+        let started = Instant::now();
         self.engine.update();
-        for event in api::take_events() {
+        self.updating += started.elapsed();
+        for event in take_events() {
             match event.kind {
                 EventKind::Log => println!("  log[{}] {}", event.code, event.text),
                 _ => println!("  event {:?} browser={} code={} value={} text={:?} detail={:?}", event.kind, event.browser,
@@ -128,22 +165,21 @@ impl Test {
     /// Waits for a frame of the given size, or a multiple of it on a screen that scales, as BGRA rows.
     fn frame(&mut self, browser: BrowserId, width: u32, height: u32) -> Option<Image> {
         let started = Instant::now();
-        let fits = |w: u32, h: u32| w >= width && w % width == 0 && h * width == w * height;
+        let fits = |w: u32, h: u32| w >= width && w.is_multiple_of(width) && h * width == w * height;
         while started.elapsed() < Duration::from_secs(10) {
             if let Some(frame) = self.engine.take_frame(browser) {
                 self.frames += 1;
                 let image = match frame {
-                    Frame::Pixels { data, len, width: w, height: h, stride, bgra, flipped } if fits(w, h) => {
+                    Frame::Pixels { data, len, width: w, height: h, stride, bgra } if fits(w, h) => {
                         let data = unsafe { std::slice::from_raw_parts(data, len) };
-                        Some(Image::from_rows(data, w, h, stride as usize, bgra, flipped))
+                        Some(Image::from_rows(data, w, h, stride as usize, bgra, false))
                     }
                     Frame::DmaBuf { width, height, fourcc, modifier, .. } => {
                         println!("ok: dmabuf frame {width}x{height} fourcc {fourcc:#x} modifier {modifier:#x}");
                         return None;
                     }
                     Frame::SharedTexture { handle, width: w, height: h } if fits(w, h) => gpu::read_shared(handle, w, h),
-                    Frame::IoSurface { surface, width: w, height: h, flipped } if fits(w, h) =>
-                        gpu::read_surface(surface, w, h, flipped),
+                    Frame::IoSurface { surface, width: w, height: h } if fits(w, h) => gpu::read_surface(surface, w, h),
                     _ => None,
                 };
                 if let Some(image) = image {
@@ -160,7 +196,7 @@ impl Test {
 
     fn save(&self, name: &str, image: &Image) {
         let mut rgba = image.pixels.clone();
-        rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
         let path = self.out.join(format!("{name}.png"));
         let file = std::fs::File::create(&path).unwrap();
         let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width, image.height);
@@ -171,7 +207,7 @@ impl Test {
     }
 
     fn input(&mut self, browser: BrowserId, pointer: Pointer, x: f64, y: f64) {
-        self.engine.pointer(browser, x, y, pointer);
+        self.engine.with_browser(browser, move |browser| browser.pointer(x, y, pointer));
         let until = Instant::now() + Duration::from_millis(50);
         while Instant::now() < until {
             self.pump();
@@ -180,7 +216,8 @@ impl Test {
 
     fn key(&mut self, browser: BrowserId, keycode: i32, scancode: i32, modifiers: i32) {
         for pressed in [true, false] {
-            self.engine.key(browser, Key { pressed, keycode, scancode, modifiers });
+            self.engine.with_browser(browser, move |browser|
+                browser.key(&Key { pressed, keycode, scancode, modifiers }));
         }
     }
 }
@@ -211,7 +248,7 @@ impl Image {
             pixels.extend_from_slice(&data[start..start + (width * 4) as usize]);
         }
         if !bgra {
-            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+            pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
         }
         Self { pixels, width, height, scale: 1 }
     }
@@ -275,14 +312,14 @@ mod gpu {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn read_surface(surface: i64, width: u32, height: u32, flipped: bool) -> Option<Image> {
+    pub fn read_surface(surface: i64, width: u32, height: u32) -> Option<Image> {
         use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
         let surface = unsafe { &*(surface as *const IOSurfaceRef) };
         unsafe {
             surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut());
             let stride = surface.bytes_per_row();
             let data = std::slice::from_raw_parts(surface.base_address().as_ptr() as *const u8, stride * height as usize);
-            let image = Image::from_rows(data, width, height, stride, true, flipped);
+            let image = Image::from_rows(data, width, height, stride, true, true);
             surface.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut());
             Some(image)
         }
@@ -294,7 +331,7 @@ mod gpu {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn read_surface(_surface: i64, _width: u32, _height: u32, _flipped: bool) -> Option<Image> {
+    pub fn read_surface(_surface: i64, _width: u32, _height: u32) -> Option<Image> {
         None
     }
 }
@@ -314,8 +351,9 @@ fn main() {
     let base = serve();
     let data_dir = std::env::temp_dir().join(format!("liquidbounce-wry-selftest-{}", std::process::id()));
 
+    install_logger();
     let started = Instant::now();
-    let engine = match Engine::start(StartOptions { data_dir: data_dir.clone(), gpu_frames, render_node: None, formats: Vec::new() }) {
+    let engine = match Engine::start(StartOptions { data_dir: data_dir.clone(), gpu_frames, render_node: None, formats: Vec::new(), refresh_rate: 144 }) {
         Ok(engine) => engine,
         Err(error) => {
             println!("FAILED: start: {error}");
@@ -323,10 +361,11 @@ fn main() {
         }
     };
     println!("ok: started in {} ms", started.elapsed().as_millis());
-    let mut test = Test { engine, events: Vec::new(), failures: Vec::new(), out, frames: 0 };
+    let mut test = Test { engine, events: Vec::new(), failures: Vec::new(), out, frames: 0, updating: Duration::ZERO };
 
     let (width, height) = (800, 600);
-    let browser = test.engine.create_browser(BrowserOptions {
+    let browser = 1;
+    test.engine.open(browser, BrowserOptions {
         url: format!("{base}/"), width, height, zoom: 1.0, incognito: false, fps: 60,
     }).unwrap();
     if let Some(loaded) = test.wait_for("page loaded", Duration::from_secs(30), |e| e.kind == EventKind::Loaded) {
@@ -366,9 +405,9 @@ fn main() {
     test.input(browser, Pointer::Button(MouseButton::Left, true), 100.0, 320.0);
     test.input(browser, Pointer::Button(MouseButton::Left, false), 100.0, 320.0);
     test.console("mousedown:0:100:320");
-    test.engine.focus(browser);
+    test.engine.with_browser(browser, |browser| browser.focus());
 
-    test.engine.text(browser, "héllo wörld".into());
+    test.engine.with_browser(browser, |browser| browser.text("héllo wörld"));
     test.console("input:héllo wörld");
     // Backspace, then Ctrl+A and a replacement
     test.key(browser, 8, 42, 0);
@@ -378,13 +417,13 @@ fn main() {
     let (select_all, name) = if cfg!(target_os = "macos") { (MOD_GUI & 0x400, "meta") } else { (MOD_CTRL & 0x40, "ctrl") };
     test.key(browser, 'a' as i32, 4, select_all);
     test.console(&format!("keydown:a:KeyA:{name}"));
-    test.engine.text(browser, "x".into());
+    test.engine.with_browser(browser, |browser| browser.text("x"));
     test.console("input:x");
     test.key(browser, 0x4000_0050, 80, 0);
     test.console("keydown:ArrowLeft:ArrowLeft:");
     // A numpad digit comes as a key and as text, and must only be typed once
     test.key(browser, 0x4000_0059, 89, 0);
-    test.engine.text(browser, "1".into());
+    test.engine.with_browser(browser, |browser| browser.text("1"));
     test.console("input:1x");
 
     test.input(browser, Pointer::Scroll(1.0), 400.0, 300.0);
@@ -396,7 +435,10 @@ fn main() {
     test.console("mousedown:2:200:200");
 
     // Half the texture at half the zoom keeps the layout, once a frame painted at the new zoom arrives
-    test.engine.resize(browser, 400, 300, 0.5);
+    test.engine.with_browser(browser, |browser| {
+        browser.resize(400, 300);
+        browser.zoom(0.5);
+    });
     test.console("resize 800x600");
     let zoomed = |image: &Image| pixel(image, 20, 20) == [0, 0, 255, 255] && pixel(image, 40, 40)[3] == 0;
     if let Some(image) = test.frame_where(browser, 400, 300, zoomed) {
@@ -406,23 +448,51 @@ fn main() {
         let outside = pixel(&image, 40, 40);
         test.check(outside[3] == 0, format!("marker ends at 32 px: {outside:?}"));
     }
-    test.engine.resize(browser, width, height, 1.0);
+    test.engine.with_browser(browser, move |browser| {
+        browser.resize(width, height);
+        browser.zoom(1.0);
+    });
 
-    test.engine.navigate(browser, format!("{base}/missing"));
+    let dropped = std::env::temp_dir().join(format!("liquidbounce-wry-drop-{}.txt", std::process::id()));
+    std::fs::write(&dropped, "dropped äöü").unwrap();
+    test.events.clear();
+    let files = vec![dropped.clone()];
+    test.engine.with_browser(browser, move |browser| browser.drop_files(300.0, 200.0, &files));
+    let name = dropped.file_name().unwrap().to_string_lossy().to_string();
+    test.console(&format!("drop:1:{name}:dropped äöü"));
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        test.pump();
+    }
+    test.check(!test.events.iter().any(|e| e.kind == EventKind::Url), "the page stays after a drop");
+    std::fs::remove_file(&dropped).ok();
+
+    test.input(browser, Pointer::Move, 700.0, 340.0);
+    test.input(browser, Pointer::Button(MouseButton::Left, true), 700.0, 340.0);
+    for step in 1..=10 {
+        test.input(browser, Pointer::Move, 700.0 - step as f64 * 8.0, 340.0 + step as f64 * 17.0);
+    }
+    test.input(browser, Pointer::Button(MouseButton::Left, false), 620.0, 510.0);
+    test.console("dragstart");
+    test.console("page-drop:moved");
+
+    let missing = format!("{base}/missing");
+    test.engine.with_browser(browser, move |browser| browser.navigate(&missing));
     if let Some(loaded) = test.wait_for("missing page loaded", Duration::from_secs(10), |e| e.kind == EventKind::Loaded) {
         test.check(loaded.code == 404, format!("HTTP status of the missing page {}", loaded.code));
     }
-    test.engine.go_back(browser);
+    test.engine.with_browser(browser, |browser| browser.go_back());
     let home = format!("{base}/");
     test.wait_for("back to the first page", Duration::from_secs(10), move |e| e.kind == EventKind::Url && e.text == home);
     test.wait_for("first page loaded again", Duration::from_secs(10), |e| e.kind == EventKind::Loaded);
     test.events.clear();
-    test.engine.reload(browser, true);
+    test.engine.with_browser(browser, |browser| browser.reload(true));
     test.wait_for("reloading", Duration::from_secs(10), |e| e.kind == EventKind::Loading);
     test.wait_for("reloaded", Duration::from_secs(10), |e| e.kind == EventKind::Loaded);
 
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    test.engine.navigate(browser, format!("http://{closed}/"));
+    let unreachable = format!("http://{closed}/");
+    test.engine.with_browser(browser, move |browser| browser.navigate(&unreachable));
     test.wait_for("unreachable page fails", Duration::from_secs(10), |e| e.kind == EventKind::Failed);
     let until = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until {
@@ -431,14 +501,58 @@ fn main() {
     let loaded = test.events.iter().any(|e| e.kind == EventKind::Loaded);
     test.check(!loaded, "a failed page stays failed");
 
-    let incognito = test.engine.create_browser(BrowserOptions {
+    let incognito = 2;
+    test.engine.open(incognito, BrowserOptions {
         url: format!("{base}/"), width: 320, height: 240, zoom: 1.0, incognito: true, fps: 30,
     }).unwrap();
     test.wait_for("incognito page loaded", Duration::from_secs(20),
         move |e| e.kind == EventKind::Loaded && e.browser == incognito);
     test.frame(incognito, 320, 240);
-    test.engine.close_browser(incognito);
-    test.engine.close_browser(browser);
+    if gpu_frames && !cfg!(target_os = "linux") {
+        let switched = test.engine.use_memory_frames();
+        test.check(switched, "frames go through memory on request");
+        let started = Instant::now();
+        let mut arrived = false;
+        while !arrived && started.elapsed() < Duration::from_secs(10) {
+            arrived = matches!(test.engine.take_frame(incognito), Some(Frame::Pixels { .. }));
+            test.pump();
+        }
+        test.check(arrived, "a page that didn't change arrives through memory");
+    }
+    test.engine.close(incognito);
+
+    let animated = 3;
+    test.engine.open(animated, BrowserOptions {
+        url: format!("{base}/animated"), width, height, zoom: 1.0, incognito: false, fps: 144,
+    }).unwrap();
+    test.wait_for("animated page loaded", Duration::from_secs(20),
+        move |e| e.kind == EventKind::Loaded && e.browser == animated);
+    test.frame(animated, width, height);
+    let (started, before, updating) = (Instant::now(), test.frames, test.updating);
+    while started.elapsed() < Duration::from_secs(3) {
+        if test.engine.take_frame(animated).is_some() {
+            test.frames += 1;
+        }
+        test.pump();
+    }
+    let drawn = test.frames - before;
+    println!("info: {drawn} frames in 3 s of an animated page, {} ms of them in update", (test.updating - updating).as_millis());
+    test.check(drawn >= 30, "an animated page draws at least 10 frames a second");
+    test.engine.close(animated);
+
+    if gpu_frames && cfg!(not(target_os = "linux")) {
+        test.engine.use_memory_frames();
+        let home = format!("{base}/");
+        test.engine.with_browser(browser, move |browser| browser.navigate(&home));
+        let started = Instant::now();
+        let mut in_memory = false;
+        while !in_memory && started.elapsed() < Duration::from_secs(10) {
+            in_memory = matches!(test.engine.take_frame(browser), Some(Frame::Pixels { .. }));
+            test.pump();
+        }
+        test.check(in_memory, "frames come through memory once the game can't import them");
+    }
+    test.engine.close(browser);
 
     let started = Instant::now();
     test.engine.stop();
