@@ -16,7 +16,7 @@ liquidbounce = "0.43.1+26.3-SNAPSHOT"
 # The version of Minecraft's LWJGL
 lwjgl = "3.4.3"
 
-jspecify = "1.0.0"
+jspecify = "1.0.1"
 
 [libraries]
 minecraft = { group = "com.mojang", name = "minecraft", version.ref = "minecraft" }
