@@ -110,7 +110,7 @@ internal class WryBrowser(
     override var visible = true
 
     private val renderer = BrowserRenderer(this)
-    private val inputListener: InputListener? = inputAcceptor?.let { InputListener(this, this, it) }
+    override val inputListener: InputListener? = inputAcceptor?.let { InputListener(this, this, it) }
 
     override var url: String
         get() = currentUrl
@@ -294,13 +294,7 @@ internal class WryBrowser(
         native { WryNative.mouseScroll(id, x.toDouble(), y.toDouble(), delta) }
     }
 
-    internal fun acceptsInputAt(x: Double, y: Double) =
-        visible && inputListener?.acceptor?.acceptsInput() == true &&
-            x >= viewport.x && x < viewport.x + viewport.width &&
-            y >= viewport.y && y < viewport.y + viewport.height
-
-    internal fun dropFiles(paths: List<String>, x: Double, y: Double) {
-        val (localX, localY) = viewport.transform(x, y)
+    override fun filesDropped(paths: List<String>, localX: Double, localY: Double) {
         native { WryNative.dropFiles(id, localX, localY, paths.toTypedArray()) }
     }
 
