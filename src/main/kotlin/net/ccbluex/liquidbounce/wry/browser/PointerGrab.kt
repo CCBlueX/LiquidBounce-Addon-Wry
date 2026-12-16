@@ -7,7 +7,7 @@ internal class PointerGrab(private val browsers: () -> List<WryBrowser>) {
     private var holder: WryBrowser? = null
 
     fun press(browser: WryBrowser, x: Double, y: Double): Boolean {
-        val owner = holder ?: browsers().filter { it.acceptsInputAt(x, y) }
+        val owner = holder ?: browsers().filter { it.inputListener?.acceptsInputAt(x, y) == true }
             .minByOrNull { it === ScreenManager.mainBrowser }
             ?.also { holder = it }
         return owner === browser

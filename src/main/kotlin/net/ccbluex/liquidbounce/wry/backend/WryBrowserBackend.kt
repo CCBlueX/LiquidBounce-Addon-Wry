@@ -8,7 +8,6 @@ import net.ccbluex.liquidbounce.integration.backend.browser.BrowserViewport
 import net.ccbluex.liquidbounce.integration.backend.input.InputAcceptor
 import net.ccbluex.liquidbounce.integration.task.TaskManager
 import net.ccbluex.liquidbounce.utils.client.error.ErrorHandler
-import net.ccbluex.liquidbounce.utils.client.mc
 import net.ccbluex.liquidbounce.utils.kotlin.sortedInsert
 import net.ccbluex.liquidbounce.utils.render.refreshRate
 import net.ccbluex.liquidbounce.wry.browser.PointerGrab
@@ -163,12 +162,6 @@ internal class WryBrowserBackend : BrowserBackend, EventListener {
         inputAcceptor: InputAcceptor?
     ) = WryBrowser(this, url, position, settings, priority, incognito, inputAcceptor)
         .apply { browsers.sortedInsert(this, WryBrowser::priority) }
-
-    fun dropFiles(paths: List<String>, windowX: Float, windowY: Float) {
-        val x = windowX.toDouble() * mc.window.width / mc.window.screenWidth
-        val y = windowY.toDouble() * mc.window.height / mc.window.screenHeight
-        browsers.firstOrNull { it.acceptsInputAt(x, y) }?.dropFiles(paths, x, y)
-    }
 
     internal fun removeBrowser(browser: WryBrowser) {
         pointerGrab.forget(browser)
